@@ -1,0 +1,6 @@
+Seed,Best_Min_PaperScore,Best_Worst_PhaseNoise_dBc_per_Hz,Best_Min_OutputSwing_Vpp,Best_Worst_Power_mW,Total_Simulations,Run_Time_seconds,Result_File
+3,1,-91.48175614,3.736275028,2.023773551,1685.5,23501.99192,/home/wjfan/PVT_demo/Baseline/PVTSizing_results_vco/seed_3_vco_results.csv
+5,1,-91.6895393,3.467262704,1.92301898,4300.5,62219.16812,/home/wjfan/PVT_demo/Baseline/PVTSizing_results_vco/seed_5_vco_results.csv
+6,1,-92.80892422,3.187511833,2.02823852,2290.5,31617.49371,/home/wjfan/PVT_demo/Baseline/PVTSizing_results_vco/seed_6_vco_results.csv
+,,,,,,,
+,,-91.48175614,3.736275028,2.023773551,2290.5,31617.49371,
