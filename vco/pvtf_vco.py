@@ -25,6 +25,10 @@ RUNS_DIR = os.path.join(PROCESS_DIR, "runs")
 os.makedirs(RUNS_DIR, exist_ok=True)
 KEEP_RAW = False
 
+# 仿真失败占位（三指标）：与 Agent / tracker.FAIL_Y 一致。
+# 在底层定义，避免从 Agent 反向导入造成循环依赖。
+FAIL_Y = [0.0, 0.0, 1e6]
+
 
 # ==================== 2. 工具函数区 ====================
 def parse_value(s):
@@ -296,7 +300,7 @@ def pvtf_vco_circuit(xyz, wlf_values):
 
     except Exception as e:
         print(f"[Error] 网表处理错误: {e}")
-        return [0.0, 0.0, 0.0]
+        return list(FAIL_Y)
 
     cmd = [
         "spectre",
@@ -308,15 +312,22 @@ def pvtf_vco_circuit(xyz, wlf_values):
         "-va,forcecompile",
     ]
 
+    # 底层 Spectre 启动统计（与评估尝试数分离；ProcessPool 子进程内仅更新本进程 tracker）
+    try:
+        from simulation_tracker import get_tracker
+        get_tracker().note_spectre_launch(is_retry=False)
+    except Exception:
+        pass
+
     try:
         Run(cmd, "soEW0")
         result = Calculate_vco_performance(raw_dir)
     except Error:
         print(f"[Run Error] Spectre 失败 ({xyz}): 看日志 {log_file}")
-        result = [0.0, 0.0, 0.0]
+        result = list(FAIL_Y)
     except Exception as e:
         print(f"[Python Error] ({xyz}): {e}")
-        result = [0.0, 0.0, 0.0]
+        result = list(FAIL_Y)
 
     if not KEEP_RAW:
         try:

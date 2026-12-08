@@ -1,9 +1,16 @@
+import math
 import random
 import numpy as np
 from concurrent.futures import ProcessPoolExecutor, as_completed
 
-from pvtf_vco import pvtf_vco_circuit
 from generate_vco import generate_initial_bounds_vco
+from progress_recorder import record_progress
+from simulation_tracker import (
+    FAIL_Y as TRACKER_FAIL_Y,
+    get_tracker,
+    is_failed_result,
+    run_spectre_simulation,
+)
 
 try:
     import torch
@@ -49,16 +56,28 @@ DISC_ACTION_DIM = NUM_TRANSISTORS
 
 SPECS = {
     # pvtf_vco 返回: PhaseNoise(dBc/Hz), OutputSwing(Vpp), Power(mW)
+    # 正式约束唯一来源: PhaseNoise<=-90, OutputSwing>=2.5, Power<=3.4
     "PhaseNoise": {"max": 0.0, "bound": -90.0, "weight": -1.0},
     "OutputSwing": {"max": 3.5, "bound": 2.5, "weight": 1.0},
     "Power": {"max": 10.0, "bound": 3.4, "weight": -1.0},
 }
 
+# 仿真异常回退值（与 pvtf_vco.FAIL_Y / tracker.FAIL_Y 一致）；历史全零由 is_failed_result 识别
+FAIL_Y = list(TRACKER_FAIL_Y)
+
+# 具名 reward 常量（不同语义不可混用）
+REWARD_SIMULATION_FAILED = -50.0   # 仿真失败 / 异常占位
+REWARD_SEVERE_VIOLATION = -30.0    # 可解析但明显非物理（OutputSwing<=0 或 Power<=0）
+
+_INVALID_FOM = -1.0
+_FOM_FEASIBLE_TOL = 1e-12
+
 VDD_VALUES = [1.6, 1.8, 2.0]
 
 # ================================ 工具函数 ================================
 
-simulate_function = pvtf_vco_circuit
+# 兼容旧引用：导向统一包装（默认 phase=unknown）
+simulate_function = lambda pvt, x: run_spectre_simulation(pvt, x, phase="unknown")
 
 
 def _split_vco_params(params, transistor_start=0):
@@ -98,30 +117,124 @@ def prepare_state(params, embedding_layer, transistor_start=0):
     return torch.tensor(full_state, dtype=torch.float32, device=device)
 
 
-def _simulate_single_pvt(pvt, params):
-    # 在指定 PVT 下做一次仿真，返回 reward 与原始性能 y
+def meets_formal_specs(y):
+    """正式可行判定：引用统一 SPECS，并检查有限值与物理正性。
+
+    PhaseNoise <= -90, OutputSwing >= 2.5, Power <= 3.4；
+    同时要求有限值且 output_swing>0、power>0。
+    """
+    if is_failed_result(y):
+        return False
     try:
-        y = simulate_function(pvt, np.array(params, dtype=float).flatten().tolist())
+        vals = [float(v) for v in list(y)[:3]]
+    except (TypeError, ValueError):
+        return False
+    if len(vals) < 3:
+        return False
+    phase_noise, output_swing, power = vals
+    if not all(math.isfinite(v) for v in vals):
+        return False
+    if output_swing <= 0.0 or power <= 0.0:
+        return False
+    return (
+        phase_noise <= float(SPECS["PhaseNoise"]["bound"])
+        and output_swing >= float(SPECS["OutputSwing"]["bound"])
+        and power <= float(SPECS["Power"]["bound"])
+    )
+
+
+def _simulate_single_pvt(pvt, params, phase="stage1"):
+    """单个 PVT 仿真（ProcessPool 子进程入口）。
+
+    计数由父进程在成功 submit 后 begin_call；此处 precounted=True，只跑 Spectre。
+    返回 (reward, y, failed)。
+    """
+    try:
+        y = run_spectre_simulation(
+            pvt,
+            np.array(params, dtype=float).flatten().tolist(),
+            phase=phase,
+            precounted=True,
+        )
     except Exception as e:
         print(f"仿真错误 | PVT={pvt}: {str(e)}")
-        # 失败时返回明显劣化指标，避免被误判为优质样本
-        y = [0.0, 0.0, 1e6]
+        y = list(FAIL_Y)
 
-    yy = np.array(y, dtype=float)
-    if (not np.all(np.isfinite(yy))) or yy.shape[0] < 3:
+    failed = is_failed_result(y)
+    if failed:
         print(f"仿真失败 | PVT={pvt} | 返回结果={y}")
-        y = [0.0, 0.0, 1e6]
-    else:
-        print(
-            f"y | PVT={pvt} PhaseNoise: {y[0]} OutputSwing: {y[1]} Power: {y[2]}"
-        )
+        y = list(FAIL_Y)
+        return REWARD_SIMULATION_FAILED, y, True
 
+    print(
+        f"y | PVT={pvt} PhaseNoise: {y[0]} OutputSwing: {y[1]} Power: {y[2]}"
+    )
     fom = FOMCalculator().get_fom(y)
     r = calculate_reward(y, fom)
-    return r, y
+    return r, y, False
 
 
 # =============================== FOM计算 ================================
+
+def _clip01(x):
+    return float(np.clip(x, 0.0, 1.0))
+
+
+def compute_fom_components(y):
+    """单角点 FoM 公共分量入口。
+
+    y = [PhaseNoise, OutputSwing, Power]
+    违反量 V>0 时 FoM=-V；刚好可行时 FoM=0；可行后 FoM=0.5*G ∈ [0, 0.5]。
+    """
+    invalid = {
+        "v_phase_noise": 1.0,
+        "v_output_swing": 1.0,
+        "v_power": 1.0,
+        "g_phase_noise": 0.0,
+        "g_output_swing": 0.0,
+        "g_power": 0.0,
+        "V": 1.0,
+        "G": 0.0,
+        "is_feasible": False,
+        "fom": _INVALID_FOM,
+    }
+    # 失败判定唯一入口；失败不计算正常 FoM
+    if is_failed_result(y):
+        return dict(invalid)
+
+    phase_noise, output_swing, power = [float(v) for v in list(y)[:3]]
+    pn_bound = float(SPECS["PhaseNoise"]["bound"])       # -90
+    swing_bound = float(SPECS["OutputSwing"]["bound"])   # 2.5
+    power_bound = float(SPECS["Power"]["bound"])         # 3.4
+    pn_scale = abs(pn_bound)
+
+    v_phase_noise = _clip01((phase_noise - pn_bound) / pn_scale)
+    v_output_swing = _clip01((swing_bound - output_swing) / swing_bound)
+    v_power = _clip01((power - power_bound) / power_bound)
+
+    g_phase_noise = _clip01((pn_bound - phase_noise) / pn_scale)
+    g_output_swing = _clip01((output_swing - swing_bound) / swing_bound)
+    g_power = _clip01((power_bound - power) / power_bound)
+
+    V = (v_phase_noise + v_output_swing + v_power) / 3.0
+    G = (g_phase_noise + g_output_swing + g_power) / 3.0
+    is_feasible = V <= _FOM_FEASIBLE_TOL
+    fom = 0.5 * G if is_feasible else -V
+
+    return {
+        "v_phase_noise": v_phase_noise,
+        "v_output_swing": v_output_swing,
+        "v_power": v_power,
+        "g_phase_noise": g_phase_noise,
+        "g_output_swing": g_output_swing,
+        "g_power": g_power,
+        "V": float(V),
+        "G": float(G),
+        "is_feasible": bool(is_feasible),
+        "fom": float(fom),
+    }
+
+
 class FOMCalculator:
     def __init__(
         self,
@@ -129,74 +242,51 @@ class FOMCalculator:
         swing_bound=SPECS["OutputSwing"]["bound"],
         power_bound=SPECS["Power"]["bound"],
     ):
+        # 旧参数保留以兼容调用方；单角点 FoM 统一走 compute_fom_components。
         self.pn_bound = float(pn_bound)
         self.swing_bound = float(swing_bound)
         self.power_bound = float(power_bound)
 
     def calculate_FOM(self, y):
-        y = np.array(y, dtype=float).flatten()
-        if y.shape[0] < 3 or not np.all(np.isfinite(y[:3])):
-            return -1e6
-
-        pn, swing, power = y[:3]
-        eps = 1e-12
-
-        # Phase noise: smaller is better (more negative is better)
-        pn_violation = max(pn - self.pn_bound, 0.0) / (abs(self.pn_bound) + eps)
-        pn_bonus = max(self.pn_bound - pn, 0.0) / (abs(self.pn_bound) + eps)
-
-        # Output swing: bigger is better
-        swing_violation = max(self.swing_bound - swing, 0.0) / (self.swing_bound + eps)
-        swing_bonus = max(swing - self.swing_bound, 0.0) / (self.swing_bound + eps)
-
-        # Power: smaller is better
-        power_violation = max(power - self.power_bound, 0.0) / (self.power_bound + eps)
-        power_bonus = max(self.power_bound - power, 0.0) / (self.power_bound + eps)
-
-        fom = (
-            -1.2 * pn_violation + 0.5 * pn_bonus
-            -1.0 * swing_violation + 0.5 * swing_bonus
-            -1.0 * power_violation + 0.5 * power_bonus
-        )
-        return float(fom)
+        """y: [PhaseNoise, OutputSwing, Power] -> 单角点 FoM（越大越好）。"""
+        return float(compute_fom_components(y)["fom"])
 
     def get_fom(self, results):
+        """返回单角点 FoM。"""
         return self.calculate_FOM(results)
+
 
 # ============================== 奖励函数 ==============================
 
-def calculate_reward(
-    y,
-    fom,
-    alpha=5.0,
-    beta=3.0,
-    gamma=3.0,
-):
-    # 与 gainboosting 同风格：raw_reward = R_fom + R_current - P_constraint
-    phase_noise, output_swing, power = y
-    constraint_times = 1.0
+def calculate_reward(y, fom, alpha=5.0, beta=3.0, gamma=3.0):
+    """单角点 Reward：r = α·FoM + β·I_feas·U_power − γ·V。
 
-    satisfied = (
-        phase_noise <= SPECS["PhaseNoise"]["bound"] * constraint_times
-        and output_swing >= SPECS["OutputSwing"]["bound"]
-        and power <= SPECS["Power"]["bound"] * constraint_times
-    )
+    处理顺序：
+      1) 仿真失败 / 占位 → REWARD_SIMULATION_FAILED (-50)
+      2) 可解析但 OutputSwing<=0 或 Power<=0 → REWARD_SEVERE_VIOLATION (-30)
+      3) 其余一律走统一公式（普通违约由 V 连续处罚）
 
-    target_power = SPECS["Power"]["bound"]
-    r_fom = alpha * fom
-    r_current = beta * max(0.0, (target_power - power) / (target_power + 1e-12)) if satisfied else 0.0
+    FoM / V / is_feasible 一律来自 compute_fom_components；fom 入参仅保留接口兼容。
+    系数默认 α=5, β=3, γ=3。正常范围约：违约 [-8,0)，可行 [0, 5.5]。
+    """
+    _ = fom  # 接口兼容；真实 FoM 由公共分量函数给出
+    if is_failed_result(y):
+        return REWARD_SIMULATION_FAILED
 
-    v_pn = max(0.0, phase_noise - SPECS["PhaseNoise"]["bound"]) / (abs(SPECS["PhaseNoise"]["bound"]) + 1e-12)
-    v_swing = max(0.0, SPECS["OutputSwing"]["bound"] - output_swing) / (SPECS["OutputSwing"]["bound"] + 1e-12)
-    v_power = max(0.0, power - SPECS["Power"]["bound"]) / (SPECS["Power"]["bound"] + 1e-12)
+    _, output_swing, power = [float(v) for v in list(y)[:3]]
 
-    p_constraint = gamma * ((v_pn + v_swing + v_power) / 3.0)
+    # 明显非物理但可解析：不做连续 V 处罚，直接固定值
+    if output_swing <= 0.0 or power <= 0.0:
+        return REWARD_SEVERE_VIOLATION
 
-    raw_reward = r_fom + r_current - p_constraint
+    comps = compute_fom_components(y)
+    FoM = float(comps["fom"])
+    V = float(comps["V"])
+    I_feas = 1.0 if comps["is_feasible"] else 0.0
+    power_bound = float(SPECS["Power"]["bound"])
+    U_power = float(np.clip((power_bound - power) / power_bound, 0.0, 1.0))
 
-    if output_swing <= 0 or power <= 0:
-        return -30.0
-    return float(raw_reward)
+    return float(alpha * FoM + beta * I_feas * U_power - gamma * V)
 
 # ============================== A2C 网络定义 ==============================
 
@@ -348,22 +438,40 @@ class RobustA2CAgent:
             x[idx] = int(round(x[idx]))
         return x
 
-    def verify(self, params):
-        # 对给定参数逐个 PVT 进行直连仿真，便于人工检查
+    def verify(self, params, phase="verify"):
+        """逐角点仿真；整轮完成后由父进程写一行进度（不逐角点写行）。
+
+        异常角点保留 FAIL_Y 计入本轮结果，不得静默丢弃后声称整批成功。
+        """
         params = np.array(params, dtype=float).flatten()
+        phase = str(phase or "verify")
+        pvt_y_pairs = []
         for pvt in self.pvt_list:
             try:
-                y = simulate_function(pvt, params.tolist())
+                y = run_spectre_simulation(pvt, params.tolist(), phase=phase)
             except Exception as e:
                 print(f"verify仿真错误 | PVT={pvt}: {str(e)}")
-                continue
-
+                y = list(FAIL_Y)
             print(
                 f"verify | PVT={pvt} PhaseNoise: {y[0]} OutputSwing: {y[1]} Power: {y[2]}"
             )
+            pvt_y_pairs.append((pvt, y))
+        record_progress(phase, pvt_y_pairs)
+        return pvt_y_pairs
 
-    def evaluate(self, params):
-        # 在当前 agent 覆盖的 PVT 集合上并行评估鲁棒回报
+    def _default_eval_phase(self, phase=None):
+        """未显式传 phase 时按 agent.stage 映射；勿把注入/锚点误记为 stage1。"""
+        if phase is not None:
+            return str(phase)
+        return {1: "stage1", 2: "stage2", 3: "stage3"}.get(int(self.stage), "stage1")
+
+    def evaluate(self, params, phase=None):
+        """在当前 agent 覆盖的 PVT 集合上并行评估鲁棒回报。
+
+        并行时：先创建进程池，再对每个成功 submit 的任务 begin_call（计 1 次），
+        子进程只跑 Spectre（precounted）；父进程拿到结果后 finish_call，并写一行进度。
+        """
+        phase = self._default_eval_phase(phase)
         rewards = []
         pvt_y_pairs = []
         print(f"self_pvt_list:{self.pvt_list}")
@@ -377,20 +485,50 @@ class RobustA2CAgent:
 
         selected_pvt_list = sorted(self.pvt_list)
         num_selected_pvt = len(selected_pvt_list)
-        print(f"Evaluating | pvt_count={num_selected_pvt} | pvt_list={selected_pvt_list}")
+        print(
+            f"Evaluating | phase={phase} | pvt_count={num_selected_pvt} | "
+            f"pvt_list={selected_pvt_list}"
+        )
 
-        with ProcessPoolExecutor(max_workers=10) as executor:
-            futures = {executor.submit(_simulate_single_pvt, pvt, params): pvt for pvt in selected_pvt_list}
+        tracker = get_tracker()
+        max_workers = 10
+        tracker.note_workers(max_workers)
+        call_index_by_pvt = {}
+
+        with ProcessPoolExecutor(max_workers=max_workers) as executor:
+            futures = {}
+            for pvt in selected_pvt_list:
+                fut = executor.submit(_simulate_single_pvt, pvt, params, phase)
+                call_index_by_pvt[pvt] = tracker.begin_call(phase)
+                futures[fut] = pvt
+
             for future in as_completed(futures):
                 pvt = futures[future]
                 try:
-                    reward, y = future.result()
+                    result = future.result()
+                    if len(result) == 3:
+                        reward, y, failed = result
+                    else:
+                        reward, y = result
+                        failed = is_failed_result(y)
                 except Exception as e:
                     print(f"仿真错误: {str(e)}")
-                    y = [0.0, 0.0, 1e6, 0.0]
-                    reward = -30.0
+                    y = list(FAIL_Y)
+                    reward = REWARD_SIMULATION_FAILED
+                    failed = True
+                tracker.finish_call(
+                    failed=failed, y=y, call_id=call_index_by_pvt.get(pvt)
+                )
                 rewards.append(reward)
                 pvt_y_pairs.append((pvt, y))
+
+        # 进度 kind：stage* → stage*_evaluate；其余保持 phase 名（injection/anchor）
+        if phase in ("stage1", "stage2", "stage3"):
+            progress_kind = f"{phase}_evaluate"
+        else:
+            progress_kind = phase
+        # 父进程整批完成后写一行；子进程 precounted 路径不写进度
+        record_progress(progress_kind, pvt_y_pairs)
 
         avg = float(np.mean(rewards))
         var = float(np.var(rewards) / max(1, num_selected_pvt))
@@ -628,8 +766,11 @@ class RobustA2CAgent:
 
             adv = v_sp - v_s
             adv = (adv - adv.mean()) / (adv.std() + 1e-8)
-            adv = adv.detach()
 
+            # log_prob 为 [B,1]、adv 为 [B]：逐样本相乘前先展平，避免 [B,1]*[B] → [B,B]
+            log_prob = log_prob.reshape(-1)
+            adv = adv.reshape(-1).detach()
+            entropy_bonus = entropy_bonus.reshape(-1)  # 标量则保持可广播到 [B]
             actor_loss = -(log_prob * adv + entropy_bonus).mean()
             actor_loss.backward()
             torch.nn.utils.clip_grad_norm_(self.actor.parameters(), 5.0)

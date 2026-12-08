@@ -1,0 +1,554 @@
+@bandgap/A2C_Network_bandgap.py @bandgap/Coordinator_bandgap.py @bandgap/Initial_sample_violation_bandgap.py @bandgap/new_method_sampling_bandgap.py @bandgap/pvtf_bandgap_final.py @bandgap/simulation_tracker.py @bandgap/generate_bandgap.py 
+你现在需要修改一个模拟电路优化项目中的“全流程Spectre仿真计数与首次可行点统计”功能。请先完整阅读相关代码，再实施修改。不要只给修改建议，要直接修改代码并进行可执行的验证。
+
+项目目录：
+
+`C:/Users/ESTwe/Desktop/26.2project/good_model/our1/bandgap`
+
+重点文件：
+
+- `simulation_tracker.py`
+- `A2C_Network_bandgap.py`
+- `Coordinator_bandgap.py`
+- `Initial_sample_violation_bandgap.py`
+- `new_method_sampling_bandgap.py`
+- `pvtf_bandgap_final.py`
+
+## 一、任务背景
+
+项目已经初步实现了统一的 `SimulationTracker` 和 `run_spectre_simulation()` 包装器，统计以下阶段中的Spectre调用：
+
+- `prior`
+- `initial_lhs`
+- `local_search`
+- `recursive_search`
+- `noise`
+- `pvt_clustering`
+- `initial_injection`
+- `transfer_anchor`
+- `stage1`
+- `stage2`
+- `stage3`
+- `full_pvt_validation`
+
+统计单位必须始终定义为：
+
+> 一次“一个设计参数组合 × 一个PVT角”的Spectre调用计为一次仿真。一次全15-PVT验证计15次，即使这15次通过多进程并行执行，也不能计成1次。
+
+失败的Spectre调用也计入总调用次数。若发生重试，每次实际重试均要计为一次新的调用。
+
+现有实现已经大体覆盖各个阶段，但仍存在首次可行点定义错误、缓存次数和运行时间口径不一致、CSV实验信息不完整、异常退出可能丢失统计等问题。
+
+## 二、修改边界
+
+本任务只修改：
+
+- Spectre调用包装；
+- 仿真次数和失败次数统计；
+- 首次全PVT可行事件统计；
+- 缓存统计口径；
+- CSV结果保存；
+- 与上述功能直接相关的少量调用代码。
+
+不要修改：
+
+- A2C网络结构；
+- reward和FOM公式；
+- 候选生成逻辑；
+- PVT聚类算法；
+- 样本迁移算法；
+- 各阶段训练轮数；
+- 参数空间和约束值；
+- 原有优化方法的核心行为。
+
+如果为了测试需要隔离真实Spectre，请使用mock/fake simulator，不要通过修改优化逻辑绕开问题。
+
+不要删除用户已有功能或无关代码，不要大范围格式化文件。
+
+## 三、核心问题1：修正“首次可行点”的定义
+
+### 当前错误
+
+`SimulationTracker.finish_call()` 会在任何一次单PVT仿真满足以下条件时设置：
+
+- `first_feasible_call`
+- `first_feasible_time_seconds`
+
+约束为：
+
+- `TC <= 30`
+- `PM >= 55`
+- `PSRR >= 60`
+- `Power <= 1000`
+
+这是错误的，因为一个设计在某一个PVT角合格，不代表该设计在全部15个PVT角都合格。
+
+初始采样、初始注入、stage1/2/3中的单角点结果都不能设置首次可行事件。
+
+### 正确语义
+
+只有满足以下全部条件时，才允许设置首次可行事件：
+
+1. 针对同一个设计参数组合执行完整全PVT验证；
+2. 结果恰好覆盖预期的15个唯一PVT角；
+3. 没有角点缺失或重复；
+4. 15个结果全部是有效仿真结果；
+5. 每个角点均满足最终约束：
+   - `0 < TC <= 30`
+   - `PM >= 55`
+   - `PSRR >= 60`
+   - `0 < Power <= 1000`
+
+### 必须进行的修改
+
+1. 从 `SimulationTracker.finish_call()` 中删除自动判断单角点可行并写入首次可行字段的逻辑。
+
+2. `finish_call()` 只负责：
+
+   - 完成一次调用；
+   - 更新pending状态；
+   - 统计该调用是否失败。
+
+3. 在 `SimulationTracker` 中新增显式方法，例如：
+
+```python
+def mark_first_feasible(self, call_index=None, elapsed_seconds=None):
+    ...
+```
+
+该方法必须：
+
+- 使用锁保证线程安全；
+- 只允许第一次调用生效；
+- 后续可行设计不得覆盖第一次记录；
+- `call_index` 默认采用当前 `total_attempted_calls`；
+- `elapsed_seconds` 没有传入时使用 `time.time() - start_time`；
+- 返回一个布尔值，表示本次是否首次完成登记，方便上层打印日志。
+
+4. 只允许在完整全15-PVT验证严格通过后调用 `mark_first_feasible()`。
+
+5. 首次可行计数应该表示：
+
+> 当第一个完整全PVT合格设计被确认时，已经尝试的Spectre单角点调用总数。
+
+由于全PVT验证是批量并行提交的，如果验证开始前已有 `N` 次调用，完整验证包含15个角点，那么首次可行调用数通常应为 `N + 15`，不能记录成该批次中某个较早完成角点的调用编号。
+
+6. 首次可行时间应该在完整15-PVT验证结束并确认全部合格后冻结，而不是某个单角点返回时冻结。
+
+7. 首次全PVT合格事件不能依赖“中位功耗是否刷新历史最佳”。即使设计全PVT合格但没有改善 `best_median_power`，它仍然可能是第一个可行设计，必须登记。
+
+## 四、核心问题2：严格验证15个PVT角
+
+修改 `Coordinator_bandgap.py` 中的最终可行判断。
+
+不能只检查：
+
+```python
+len(pvt_y_pairs) == 15
+```
+
+必须检查实际PVT集合，例如：
+
+```python
+observed_pvts = [str(pvt) for pvt, _ in pvt_y_pairs]
+expected_pvts = [str(pvt) for pvt in self.all_pvt_list]
+```
+
+必须同时满足：
+
+- 结果数量为15；
+- `observed_pvts` 没有重复；
+- `set(observed_pvts) == set(expected_pvts)`；
+- 每个结果结构正确；
+- 每个结果不是失败占位值、NaN或Inf；
+- 每个角点满足最终约束。
+
+建议将“完整性检查”和“指标约束检查”整理成语义明确的函数，但不要过度重构。
+
+## 五、核心问题3：增加全PVT验证批次统计
+
+除了单角点调用次数，还需要统计完整全PVT验证的批次数。
+
+请至少新增：
+
+- `full_pvt_checks_attempted`
+- `full_pvt_checks_completed`
+
+语义：
+
+- `full_pvt_checks_attempted`：开始一次完整15-PVT验证时加1；
+- `full_pvt_checks_completed`：该批次的15个角点都返回结果后加1，即使其中存在仿真失败或指标不合格；
+- 如果进程池创建失败、任务没有完整提交或程序在批次中途退出，则不能错误计为completed。
+
+可选但推荐新增：
+
+- `full_pvt_checks_feasible`
+
+表示其中有多少个完整批次最终全PVT合格。
+
+这些字段必须受到锁保护，并进入快照、缓存恢复和CSV。
+
+## 六、核心问题4：准确统计失败和重试
+
+现有 `failed_calls` 需要保留。
+
+请新增：
+
+- `retry_calls`
+
+如果当前项目没有显式自动重试逻辑，则：
+
+- 默认 `retry_calls = 0`；
+- 为包装器增加可选的重试上下文或参数，以便将来显式重试时计数；
+- 不要把所有第二次调用都猜测成重试；
+- 只有调用方明确声明这是某次失败后的重试时，才增加 `retry_calls`；
+- 每次重试仍然必须同时增加 `total_attempted_calls` 和对应阶段调用数。
+
+如果本次不引入实际重试机制，也要把字段、接口、快照和CSV结构准备好，并清晰注释其语义。
+
+## 七、核心问题5：缓存与端到端统计口径
+
+当前缓存只按seed区分，而且加载缓存后会恢复历史仿真次数，但本次运行时间从当前程序启动重新计算。这会造成：
+
+- 仿真次数包含历史初始采样和聚类；
+- 运行时间却不包含这些历史阶段；
+- 次数与时间不是同一次完整实验；
+- 修改参数空间或超参数后可能误用旧缓存。
+
+必须明确支持以下两种模式：
+
+### 1. Cold模式
+
+用于论文正式实验，推荐作为默认正式统计方式：
+
+- 不恢复历史Tracker次数；
+- 从本次pipeline启动开始统计；
+- 所有前置阶段重新运行；
+- `cache_mode = "cold"`；
+- 仿真次数和运行时间属于同一次完整运行。
+
+如果程序仍允许读取缓存，请提供清晰开关，使正式实验可以强制禁用缓存。
+
+### 2. Restored/Warm模式
+
+用于调试或断点续跑：
+
+- 可以恢复历史调用次数；
+- 必须恢复或累加前置阶段真实运行时间；
+- 必须记录 `cache_mode = "restored"`；
+- 必须保存并验证配置指纹；
+- 缓存与当前配置不匹配时不得静默使用。
+
+### 配置指纹
+
+新增稳定的 `config_id` 或 `config_hash`，至少应覆盖：
+
+- 参数空间上下界；
+- PVT列表；
+- 最终约束；
+- 初始样本数量；
+- seed；
+- 主要阶段标签或版本；
+- 会改变仿真次数与行为的重要超参数。
+
+不要使用Python内置 `hash()`，因为不同进程或运行之间可能不稳定。使用稳定序列化后的SHA-256，并可截取前12至16位用于显示。
+
+缓存中保存该配置指纹。加载缓存时：
+
+- 配置一致：允许恢复；
+- 配置不一致：拒绝恢复并给出明确提示；
+- 旧缓存没有配置指纹：标记为legacy，默认不得用于论文正式统计。
+
+### 历史运行时间
+
+Tracker快照中加入必要时间信息，例如：
+
+- `elapsed_seconds`
+- 或 `prefix_runtime_seconds`
+
+恢复后需要保证最终的：
+
+- `first_feasible_time_seconds`
+- `total_runtime_seconds`
+
+与恢复后的累计调用次数属于相同统计口径。
+
+如果无法可靠恢复旧缓存的历史运行时间，必须将其标为不可比较，而不是输出看似完整的端到端时间。
+
+## 八、核心问题6：补全simulation_count.csv
+
+每个seed保留独立文件：
+
+```text
+simulation_count_seed_{seed}.csv
+```
+
+可以继续额外保存 `simulation_count.csv` 作为最新快照，但论文汇总必须使用带seed的文件。
+
+最终CSV至少包含以下字段：
+
+- `seed`
+- `config_id`
+- `cache_mode`
+- `total_attempted_calls`
+- `failed_calls`
+- `retry_calls`
+- `successful_calls`
+- `pending_calls`
+- `first_feasible_call`
+- `first_feasible_time_seconds`
+- `feasible_found`
+- `full_pvt_checks_attempted`
+- `full_pvt_checks_completed`
+- `full_pvt_checks_feasible`
+- `total_runtime_seconds`
+- `worker_count`
+- `pvt_count`
+- `termination_reason`
+- `final_best_metrics`
+- 所有阶段的 `phase_*` 列
+
+阶段字段应至少包括：
+
+- `phase_prior`
+- `phase_initial_lhs`
+- `phase_local_search`
+- `phase_recursive_search`
+- `phase_noise`
+- `phase_pvt_clustering`
+- `phase_initial_injection`
+- `phase_transfer_anchor`
+- `phase_stage1`
+- `phase_stage2`
+- `phase_stage3`
+- `phase_full_pvt_validation`
+- `phase_unknown`
+
+要求：
+
+1. `total_attempted_calls == sum(all phase calls)`；
+2. `successful_calls + failed_calls` 在没有pending任务的最终状态下应等于 `total_attempted_calls`；
+3. `first_feasible_call` 为空时，`feasible_found` 为false；
+4. `final_best_metrics` 使用稳定可解析的JSON字符串保存，不要直接保存Python对象的非标准字符串；
+5. `worker_count` 记录实际使用的最大并行worker数；
+6. CSV写入使用UTF-8和稳定字段顺序；
+7. 尽量采用临时文件加原子替换，避免中断后留下半个CSV；
+8. 不同seed的结果不能相互覆盖。
+
+如果某些字段在当前运行中不可获得，应保存空值或明确状态，不能伪造。
+
+## 九、核心问题7：异常退出也要保存
+
+当前结果主要在 `Coordinator.run()` 正常结束后保存。如果出现异常、中断或提前跳过，统计可能丢失。
+
+请改为：
+
+- 在关键阶段结束后保存Tracker检查点；
+- 主流程使用 `try/except/finally`；
+- `finally` 中尽最大可能保存最终Tracker状态；
+- 根据结束状态写入 `termination_reason`，例如：
+  - `first_feasible_found`
+  - `budget_exhausted`
+  - `training_completed_no_feasible`
+  - `initial_sampling_empty`
+  - `exception`
+  - `keyboard_interrupt`
+
+异常保存不能吞掉原始异常。保存后仍应保留或重新抛出原异常，并打印清晰错误信息。
+
+## 十、核心问题8：Spectre只能通过统一包装器调用
+
+检查项目主流程中的所有 `pvtf_bandgap_circuit()` 调用。
+
+要求：
+
+- 正式算法路径中的Spectre调用必须全部通过 `run_spectre_simulation()`；
+- 初始采样、PVT聚类、初始注入、迁移锚点、stage1/2/3和全PVT验证均不得绕过；
+- `pvtf_bandgap_final.py` 中的独立测试入口也应改成通过包装器，或者明确标为“不进入论文统计的底层独立测试”，防止被误用；
+- 不要形成循环导入。
+
+底层 `pvtf_bandgap_circuit()` 可以保留，但应被视为内部执行函数。包装器是上层唯一正式入口。
+
+## 十一、多进程计数要求
+
+项目使用 `ProcessPoolExecutor`，不能依赖子进程中的全局Tracker把计数自动同步回父进程。
+
+推荐保留以下原则：
+
+1. 计数真值保存在父进程；
+2. 每个成功提交的“设计×PVT”任务对应一次调用记录；
+3. 子进程只执行真实Spectre并返回：
+   - PVT；
+   - 结果；
+   - 是否失败；
+   - 必要的调用标识；
+4. 父进程收到结果后登记完成状态；
+5. 子进程不得再次增加同一次调用的计数；
+6. 全15-PVT验证必须计15次；
+7. 进程池创建失败或任务未成功提交时，不能静默留下15个虚假调用；
+8. future抛异常时，对已经实际提交的任务登记为失败；
+9. 调用编号在并行下仍必须唯一。
+
+请检查当前“先给所有PVT调用 `begin_call()`，然后才创建进程池”的写法。调整为更稳健的提交和登记流程，避免进程池根本没有创建成功时提前增加全部计数。
+
+## 十二、建议的数据结构
+
+可以根据现有代码调整，但Tracker至少应管理：
+
+```python
+total_attempted_calls
+successful_calls
+failed_calls
+retry_calls
+pending_calls
+phase_calls
+first_feasible_call
+first_feasible_time_seconds
+full_pvt_checks_attempted
+full_pvt_checks_completed
+full_pvt_checks_feasible
+start_time
+prefix_runtime_seconds
+config_id
+cache_mode
+worker_count
+pvt_count
+termination_reason
+final_best_metrics
+```
+
+所有共享状态修改必须加锁。
+
+不要用一个容易失配的 `_pending_count` 简单减一来代替调用级状态。如果改动规模允许，建议为每次调用生成唯一 `call_id`，保存pending集合，避免同一次调用被重复finish或者不存在的调用被finish。
+
+至少需要防止：
+
+- 同一个调用重复完成；
+- failed_calls被重复增加；
+- pending出现负数；
+- 恢复快照后遗留无效pending状态。
+
+## 十三、必须补充的测试
+
+不能运行真实Spectre。请通过mock/fake simulator编写轻量测试，至少覆盖以下场景。
+
+### 测试1：单角点合格不能触发首次可行
+
+- 执行一次结果完全合格的单PVT仿真；
+- `total_attempted_calls == 1`；
+- `first_feasible_call is None`；
+- `first_feasible_time_seconds is None`。
+
+### 测试2：完整15-PVT全部合格
+
+- 先模拟已有N次调用；
+- 再执行完整15-PVT验证；
+- 所有角点合格；
+- `first_feasible_call == N + 15`；
+- `full_pvt_checks_attempted == 1`；
+- `full_pvt_checks_completed == 1`；
+- `full_pvt_checks_feasible == 1`。
+
+### 测试3：14个合格、1个不合格
+
+- 不得设置首次可行；
+- 完整验证批次仍算completed；
+- feasible批次为0。
+
+### 测试4：有重复或缺失PVT角
+
+- 即使15条结果的指标都合格，也不得判定为全PVT可行。
+
+### 测试5：一个角点仿真异常
+
+- 总调用仍为15；
+- `failed_calls == 1`；
+- completed的定义按实现说明保持一致；
+- 不得设置首次可行。
+
+### 测试6：首次可行只冻结一次
+
+- 连续执行两个全PVT合格设计；
+- 首次可行次数和时间不能被第二个覆盖；
+- feasible批次数可以增加到2。
+
+### 测试7：阶段计数守恒
+
+验证：
+
+```python
+total_attempted_calls == sum(phase_calls.values())
+```
+
+并验证没有pending时：
+
+```python
+successful_calls + failed_calls == total_attempted_calls
+```
+
+### 测试8：并发安全
+
+- 使用多个并发worker或线程模拟完成顺序随机的调用；
+- 调用总数、失败数、pending和阶段数必须准确；
+- 不得出现重复完成或负pending。
+
+### 测试9：缓存恢复
+
+分别验证：
+
+- 配置一致时恢复；
+- 配置不一致时拒绝；
+- 旧缓存无config_id时给出明确legacy状态；
+- cold模式不恢复历史调用数；
+- restored模式次数和累计时间口径一致。
+
+### 测试10：CSV字段
+
+读取生成的CSV并确认：
+
+- 所有必需字段存在；
+- 数值与Tracker快照一致；
+- `final_best_metrics` 可以通过JSON解析；
+- 多seed文件不会互相覆盖。
+
+### 测试11：异常退出保存
+
+模拟训练过程抛异常，确认：
+
+- Tracker状态仍保存；
+- `termination_reason == "exception"`；
+- 原异常没有被静默吞掉。
+
+## 十四、验证方式
+
+完成修改后至少执行：
+
+1. 对所有修改过的Python文件做语法检查；
+2. 运行新增的mock测试；
+3. 搜索整个bandgap目录中的所有底层Spectre调用，确认正式算法路径没有绕过包装器；
+4. 检查是否仍有旧的手动 `simulation_count += ...` 造成双重计数；
+5. 检查所有阶段标签是否拼写一致；
+6. 检查Windows多进程spawn和Linux fork场景下是否存在明显问题；
+7. 检查缓存快照向后兼容，不要因旧字段缺失直接崩溃。
+
+不要尝试在当前环境运行真正的Spectre。
+
+## 十五、最终交付要求
+
+完成后请输出：
+
+1. 修改过的文件列表；
+2. 每个文件的主要修改；
+3. 首次全PVT可行事件现在如何判定；
+4. 冷启动与缓存恢复的统计口径；
+5. CSV最终字段列表；
+6. 测试列表和每项结果；
+7. 尚存限制；
+8. 对论文正式实验的运行建议；
+9. 关键修改的文件和行号。
+
+如果发现需求与现有架构冲突，不要擅自改变优化算法。请优先保持原算法行为，并明确说明冲突和采用的最小修改方案。
+
+完成标准不是“代码可以运行”，而是：
+
+> 仿真次数、失败次数、阶段次数、首次全PVT可行次数和时间，在串行、并行、失败、缓存恢复及异常退出情况下都具有明确且可复现的统计语义，可直接用于论文中的公平对比实验。

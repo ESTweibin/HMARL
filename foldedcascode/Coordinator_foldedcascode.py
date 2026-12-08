@@ -3,17 +3,31 @@
 import random
 import numpy as np
 import torch
-import pickle  # 导入pickle模块
+import pickle
 import os
 import time
 import sys
 from concurrent.futures import ProcessPoolExecutor, as_completed
-from pvtf_foldedcascode_yueshu_2 import pvtf_foldedcascode_circuit
-from A2C_Network_foldedcascode import FOMCalculator,RobustA2CAgent
+from A2C_Network_foldedcascode import (
+    RobustA2CAgent,
+    FAIL_Y_EXCEPTION,
+    meets_official_specs,
+)
 from generate_foldedcascode import generate_initial_bounds_foldedcascode  #Folded cascode
 from new_method_sampling_foldedcascode import InitialSampling_DataSet
 from Initial_sample_violation_foldedcascode import Initial_Sampling_With_Constraint_Violation
 import A2C_Network_foldedcascode
+from simulation_tracker import (
+    POWER_TARGET_UW,
+    FINAL_CONSTRAINTS,
+    check_full_pvt_coverage,
+    compute_config_id,
+    get_tracker,
+    is_failed_result,
+    is_full_pvt_feasible,
+    reset_tracker,
+)
+from progress_recorder import record_progress, reset_progress_recorder
 import csv
 
 CURRENT_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -33,8 +47,23 @@ class Logger:
         self.terminal.flush()
         self.log.flush()
 
+
+# 缓存模式：
+#   cold（默认，论文正式实验）：不恢复历史 Tracker 次数。
+#   restored（调试/断点续跑）：配置指纹一致时可恢复。
+# FOLDEDCASCODE_DISABLE_CACHE=1 时强制不读/不写 pkl（仍写 simulation_count CSV）。
+def _env_cache_mode() -> str:
+    mode = os.environ.get("FOLDEDCASCODE_CACHE_MODE", "cold").strip().lower()
+    return mode if mode in ("cold", "restored") else "cold"
+
+
+def _env_disable_cache() -> bool:
+    return os.environ.get("FOLDEDCASCODE_DISABLE_CACHE", "0").strip() in (
+        "1", "true", "True", "YES", "yes",
+    )
+
+
 #=======================================全局=============================================
-simulation_function = pvtf_foldedcascode_circuit
 VDD_MAP = {0: 3.20, 1: 3.30, 2: 3.40}
 SAVE_DIRECTORY = os.path.join(CURRENT_DIR, "initial_sampling", "save_data")
 RESULT_DIRECTORY = os.path.join(CURRENT_DIR, "my_model_results")
@@ -42,93 +71,157 @@ RESULT_DIRECTORY = os.path.join(CURRENT_DIR, "my_model_results")
 os.makedirs(SAVE_DIRECTORY, exist_ok=True)
 os.makedirs(RESULT_DIRECTORY, exist_ok=True)
 
-def save_samples(seed, dbx, initial_sampling_simulation_count=0):
-    """保留初始化采样结果（含 new_method_sampling 仿真次数，供 CSV 累计起点）。"""
+
+def save_samples(seed, dbx, initial_sampling_simulation_count=0, tracker_snapshot=None, config_id=None):
+    """保留初始化采样结果 + SimulationTracker 快照。"""
+    if _env_disable_cache():
+        print("[cache] FOLDEDCASCODE_DISABLE_CACHE=1，跳过 save_samples")
+        return
     filename = os.path.join(SAVE_DIRECTORY, f"Foldedcascode_dbx_seed_{seed}.pkl")
     with open(filename, "wb") as f:
         pickle.dump(
             {
                 "dbx": dbx,
                 "initial_sampling_simulation_count": int(initial_sampling_simulation_count),
+                "tracker_snapshot": tracker_snapshot,
+                "config_id": config_id,
             },
             f,
         )
 
 
 def load_samples(seed):
-    """加载初始化采样；若文件不存在返回 (None, 0)。"""
+    """返回 (dbx, initial_sampling_simulation_count, tracker_snapshot, config_id)。"""
     filename = os.path.join(SAVE_DIRECTORY, f"Foldedcascode_dbx_seed_{seed}.pkl")
     if not os.path.exists(filename):
-        return None, 0
+        return None, 0, None, None
 
     with open(filename, "rb") as f:
         payload = pickle.load(f)
 
     if isinstance(payload, dict):
-        return payload.get("dbx"), int(payload.get("initial_sampling_simulation_count", 0))
-    return payload, 0
+        return (
+            payload.get("dbx"),
+            int(payload.get("initial_sampling_simulation_count", 0)),
+            payload.get("tracker_snapshot"),
+            payload.get("config_id"),
+        )
+    return payload, 0, None, None
 
 
-def save_results(seed, grouped_result, center_result):   
-    """
-    保存分组结果和中心结果到指定目录
-    :param seed: 随机种子（用于生成文件名）
-    :param grouped_result: 分组结果数据
-    :param center_result: 中心结果数据
-    """
-    # 确保保存目录存在
+def save_results(seed, grouped_result, center_result, tracker_snapshot=None, config_id=None):
+    """保存分组/中心结果及 Tracker 快照。"""
+    if _env_disable_cache():
+        print("[cache] FOLDEDCASCODE_DISABLE_CACHE=1，跳过 save_results")
+        return
     if not os.path.exists(SAVE_DIRECTORY):
         os.makedirs(SAVE_DIRECTORY, exist_ok=True)
-    
-    # 生成两个结果文件的路径
+
     grouped_filename = os.path.join(SAVE_DIRECTORY, f"Foldedcascode_grouped_results_seed_{seed}.pkl")
     center_filename = os.path.join(SAVE_DIRECTORY, f"Foldedcascode_center_result_seed_{seed}.pkl")
-    
-    # 保存分组结果
+    meta_filename = os.path.join(SAVE_DIRECTORY, f"Foldedcascode_sim_tracker_seed_{seed}.pkl")
+
     with open(grouped_filename, 'wb') as f:
         pickle.dump(grouped_result, f)
-    
-    # 保存中心结果
+
     with open(center_filename, 'wb') as f:
         pickle.dump(center_result, f)
 
+    if tracker_snapshot is not None:
+        snap = dict(tracker_snapshot)
+        if config_id is not None:
+            snap["config_id"] = config_id
+        with open(meta_filename, "wb") as f:
+            pickle.dump(snap, f)
+
 
 def load_results(seed):
-    """
-    从指定目录加载分组结果和中心结果（若文件存在）
-    :param seed: 随机种子（用于匹配文件名）
-    :return: 若文件存在则返回 (grouped_result, center_result)，否则返回 (None, None)
-    """
-    # 生成两个结果文件的路径
+    """返回 (grouped_result, center_result, tracker_snapshot)。"""
     grouped_filename = os.path.join(SAVE_DIRECTORY, f"Foldedcascode_grouped_results_seed_{seed}.pkl")
     center_filename = os.path.join(SAVE_DIRECTORY, f"Foldedcascode_center_result_seed_{seed}.pkl")
-    
-    # 检查文件是否存在
+    meta_filename = os.path.join(SAVE_DIRECTORY, f"Foldedcascode_sim_tracker_seed_{seed}.pkl")
+
     if os.path.exists(grouped_filename) and os.path.exists(center_filename):
-        # 加载分组结果
         with open(grouped_filename, 'rb') as f:
             grouped_result = pickle.load(f)
-        
-        # 加载中心结果
         with open(center_filename, 'rb') as f:
             center_result = pickle.load(f)
-        
-        return grouped_result, center_result
-    else:
-        return None, None
+        tracker_snapshot = None
+        if os.path.exists(meta_filename):
+            with open(meta_filename, "rb") as f:
+                tracker_snapshot = pickle.load(f)
+        return grouped_result, center_result, tracker_snapshot
+    return None, None, None
 
 
+def build_run_config_id(
+    seed,
+    bounds,
+    initial_sample_count=300,
+    n_clusters=5,
+    sampling_method_overrides=None,
+):
+    """稳定配置指纹：seed / bounds / 30-PVT / SPECS / 影响预采样的主要方法设置。
 
-# CSV Simulation_Count 口径：
-#   = new_method_sampling 阶段的 simulation_times（传入 initial_sampling_simulation_count）
-#   + run() 内训练阶段仿真（evaluate / 锚点迁移 / 全 PVT 校验等）
-# 不含：inject_initial_samples 的 evaluate、Initial_sample_violation 聚类仿真
+    仅纳入方法配置，不含运行时间与动态抽样结果。
+    Prompt 2 若改高/低维预算或低维搜索策略，必须同步更新本指纹字段，
+    以免旧缓存在 restored 模式下被当成新方法结果。
+    """
+    all_pvt = [f"{i}{j}{k}" for i in range(5) for j in range(3) for k in range(2)]
+    bounds_list = bounds.tolist() if hasattr(bounds, "tolist") else list(bounds)
+
+    # 与 InitialSampling_DataSet 当前方法对齐；改采样逻辑时务必同步改这里
+    sampling_method = {
+        "pure_lhs_method_version": "pure_lhs_batch_v1",
+        "valid_sample_target": int(initial_sample_count),
+        "mi_batch_size": 30,
+        "mi_weights": [1.0, 1.2, 1.4, 1.6, 1.8, 2.0, 2.2, 2.4, 2.6, 3.0],
+        "mi_top_n_high_impact": 10,
+        "prior_enabled": True,
+        "seed_candidate_threshold": {
+            "gain_min": 20.0,
+            "gbw_min": 2.5,
+            "pm_min": 25.0,
+            "pm_max": 150.0,
+            "power_max": 3000.0,
+        },
+        # 高维：Top-10 FoM 轮流基样本，high_search_budget 次仿真调用，约 10% 高影响维
+        "high_dim_search_strategy": "local_top10_rotate_budget100_10pct_hi_step1_ratio0p001_v2",
+        "high_search_budget": 100,
+        # 低维：Top10 FoM + seed[:10] 去重轮流，low_search_budget 次调用，约 15% 低影响维（上限 4）
+        "low_dim_search_strategy": "low_impact_div_top10_seed10_budget100_15pct_cap4_uniform10pct_v2",
+        "low_search_budget": 100,
+    }
+    if sampling_method_overrides:
+        sampling_method.update(dict(sampling_method_overrides))
+
+    return compute_config_id(
+        bounds=bounds_list,
+        pvt_list=all_pvt,
+        constraints=dict(FINAL_CONSTRAINTS),
+        initial_sample_count=initial_sample_count,
+        seed=seed,
+        extra={
+            "n_clusters": int(n_clusters),
+            "POWER_TARGET_UW": float(POWER_TARGET_UW),
+            "pipeline": "foldedcascode_coordinator_v1",
+            "fom_definition": "single_corner_V_G_equal_weight_v1",
+            "original_train_iteration": 50,
+            "merged_train_iteration": 50,
+            "final_train_iteration": 50,
+            "pvt_count": 30,
+            "sampling_method": sampling_method,
+        },
+    )
+
+
+# Simulation_Count 口径（SimulationTracker，单位=设计×单PVT角的评估尝试）：
+#   prior / initial_lhs / local_search / noise
+#   + pvt_clustering + initial_injection + transfer_anchor
+#   + stage1/2/3 + full_pvt_validation + verify
+# 失败也计入；全 30 角点验证通常 +30。不得与旧 _add_sim_count 双重计数。
 #
-# Running_Time_seconds / Elapsed_seconds 口径：
-#   从 __main__ 每个 seed 流程起点（pipeline_start_time）起算，覆盖初始采样、PVT 聚类、
-#   inject 与 run() 训练；若加载 pkl 跳过前置阶段，则仅统计本次运行实际经历的阶段。
-#
-# Eval10_Equiv_Count：spice_call_count / 10（foldedcascode 特有辅助指标，随 Simulation_Count 同步）
+# spectre_retry_launches：同一次评估内 AHDL 额外 Spectre 启动（另列，≠主列）。
 # ===================================Coodinator===============================================
 class Coordinator:
     def __init__(
@@ -183,44 +276,22 @@ class Coordinator:
         self.Validation_set = []
 
         self.initial_sampling_simulation_count = int(initial_sampling_simulation_count)
-        self.spice_call_count = self.initial_sampling_simulation_count
-        self.simulation_count = self.initial_sampling_simulation_count
-        self.eval10_equiv_count = self.initial_sampling_simulation_count / 10.0
+        self.tracker = get_tracker()
+        self.simulation_count = self.tracker.total_attempted_calls
         print(
-            f"CSV 仿真计数起点（初始采样）: {self.initial_sampling_simulation_count}"
+            f"SimulationTracker 当前累计: {self.simulation_count} "
+            f"(初始采样阶段合计={self.tracker.initial_sampling_count()}, "
+            f"传入initial_sampling={self.initial_sampling_simulation_count})"
         )
 
-        self.best_median_power = float('inf')
+        # 仅用于 FOLDCASCODE_mymodel_seed CSV：全 PVT 合格且功耗改善的候选筛选。
+        # 与 ProgressRecorder.best_median_power（含不合格设计的全阶段历史最小功耗）相互独立。
+        self.best_candidate_median_power = float('inf')
         self.candidate_counter = -1
         self.csv_path = os.path.join(RESULT_DIRECTORY, f"FOLDCASCODE_mymodel_seed_{seed}.csv")
-        self.progress_csv_path = os.path.join(RESULT_DIRECTORY, f"FOLDCASCODE_progress_seed_{seed}.csv")
         self.overall_start_time = (
             float(pipeline_start_time) if pipeline_start_time is not None else time.time()
         )
-        self.best_paper_score = -np.inf
-
-        # 论文指标参数（按 gainboosting 同风格，仅用于记录）
-        self.paper_weights = {
-            "gain": 0.30,
-            "gbw": 0.25,
-            "pm": 0.20,
-            "power": 0.25,
-        }
-        self.paper_targets = {
-            "gain": 80.0,
-            "gbw": 5.0,
-            "pm": 60.0,
-            "power": 2500.0,
-        }
-        self.paper_scales = {
-            "gain_span": 120.0,
-            "gbw_span": 5.0,
-            "pm_span": 60.0,
-            "power": 1600.0,
-        }
-
-        self._init_progress_csv()
-
 
         # ----------------- 全PVT列表（用于发现优质样本后触发全PVT仿真） --------------------
         # 与 Initial_sample_violation.generate_PVT_conbination() 保持一致：5*3*2 = 30
@@ -241,82 +312,51 @@ class Coordinator:
 
         self.inject_initial_samples()
 
-    def _init_progress_csv(self):
-        with open(self.progress_csv_path, "w", newline="") as f:
-            writer = csv.writer(f)
-            writer.writerow([
-                "Seed", "Simulation_Count", "Elapsed_seconds",
-                "Stage", "Event", "Tag",
-                "Avg_Reward", "Var_Reward", "Robust",
-                "PaperScore", "BestPaperScore",
-            ])
+    def _refresh_simulation_count(self):
+        """与全局 SimulationTracker 同步 simulation_count。"""
+        self.simulation_count = get_tracker().total_attempted_calls
+        return self.simulation_count
 
-    def _compute_paper_score_single(self, y):
-        """将单个 y=[Gain,GBW,PM,Power] 映射为同向可比较的论文分数。"""
-        gain, gbw, pm, power = [float(v) for v in y]
-        eps = 1e-12
+    def save_simulation_count_csv(self):
+        """写出 simulation_count_seed_{seed}.csv 与最新快照。
 
-        gain_term = np.clip((min(gain, self.paper_scales['gain_span']) - 0.0) / max(self.paper_targets['gain'], eps), 0.0, 1.0)
-        gbw_term = np.clip((gbw - 0.0) / max(self.paper_scales['gbw_span'], eps), 0.0, 1.0)
-        pm_term = np.clip((pm - 0.0) / max(self.paper_scales['pm_span'], eps), 0.0, 1.0)
-        power_term = np.exp(-max(0.0, power - self.paper_targets['power']) / max(self.paper_scales['power'], eps))
+        final_best_metrics.best_median_power = 优质候选 CSV 口径
+        （仅全 PVT 合格且功耗改善），不是进度 CSV 的全阶段 best。
+        """
+        tracker = get_tracker()
+        if self.best_candidate_median_power < float("inf"):
+            tracker.set_final_best_metrics(
+                {"best_median_power": float(self.best_candidate_median_power)}
+            )
+        path = os.path.join(RESULT_DIRECTORY, f"simulation_count_seed_{self.seed}.csv")
+        tracker.save_csv(path, seed=self.seed)
+        latest = os.path.join(RESULT_DIRECTORY, "simulation_count.csv")
+        tracker.save_csv(latest, seed=self.seed)
+        return path
 
-        score = (
-            self.paper_weights['gain'] * gain_term
-            + self.paper_weights['gbw'] * gbw_term
-            + self.paper_weights['pm'] * pm_term
-            + self.paper_weights['power'] * power_term
-        )
-        return float(np.clip(score, 0.0, 1.0))
+    def _checkpoint_tracker(self, label=""):
+        try:
+            path = self.save_simulation_count_csv()
+            print(f"[SimulationTracker] checkpoint {label}: {path}")
+        except Exception as e:
+            print(f"[SimulationTracker] checkpoint 保存失败 ({label}): {e}")
 
-    def _compute_paper_score_from_pairs(self, pvt_y_pairs, aggregate_mode='mean'):
-        """从一组PVT结果计算论文分数，aggregate_mode 支持 mean/worst。"""
-        if pvt_y_pairs is None or len(pvt_y_pairs) == 0:
-            return None
-        scores = [self._compute_paper_score_single(y) for _, y in pvt_y_pairs]
-        if len(scores) == 0:
-            return None
-        if aggregate_mode == 'worst':
-            return float(np.min(scores))
-        return float(np.mean(scores))
-
-    def _append_progress_row(self, stage, event, tag="", avg=None, var=None, robust=None, paper_score=None):
-        elapsed = 0.0 if self.overall_start_time is None else (time.time() - self.overall_start_time)
-
-        if paper_score is not None:
-            self.best_paper_score = max(self.best_paper_score, float(paper_score))
-
-        with open(self.progress_csv_path, "a", newline="") as f:
-            writer = csv.writer(f)
-            writer.writerow([
-                self.seed,
-                int(self.simulation_count),
-                f"{elapsed:.2f}",
-                stage,
-                event,
-                tag,
-                "" if avg is None else float(avg),
-                "" if var is None else float(var),
-                "" if robust is None else float(robust),
-                "" if paper_score is None else float(paper_score),
-                "" if not np.isfinite(self.best_paper_score) else float(self.best_paper_score),
-            ])
-
-    def _add_sim_count(self, spice_calls):
-        """统一维护仿真计数：原始spice次数 + 等价10角评估次数。"""
-        self.spice_call_count += spice_calls
-        self.eval10_equiv_count += spice_calls / 10.0
-        self.simulation_count = self.spice_call_count
-    
-    
-    
     def _meets_good_sample(self, pvt_y_pairs):
-        """判断是否为优质样本：在当前(或全)PVT下满足 Gain>=40, GBW>=5, PM>=55 and PM<=120。"""
+        """判断是否为优质样本：正式 SPECS Gain>=40, GBW>=5, 55<=PM<=120, Power<=1000。"""
         ys = [y for _, y in pvt_y_pairs]
-        return len(ys) > 0 and all((y[0] >= 40 and y[1] >= 5 and y[2] >= 55 and y[2] <= 120) for y in ys)
+        return len(ys) > 0 and all(meets_official_specs(y) for y in ys)
+
+    def _meets_final_csv_sample(self, pvt_y_pairs):
+        return is_full_pvt_feasible(pvt_y_pairs, self.all_pvt_list)
+
+    def _has_complete_pvt_coverage(self, pvt_y_pairs):
+        return check_full_pvt_coverage(pvt_y_pairs, self.all_pvt_list)
 
     def _simulate_all_pvt(self, params, max_workers=10):
-        """对全PVT列表进行一次真实仿真，返回 pvt_y_pairs（不计算robust）。"""
+        """对全 30-PVT 真实仿真：计 30 次（并行也不合并）。
+
+        稳健提交流程：先创建进程池，再对每个成功 submit 的任务 begin_call。
+        """
         if isinstance(params, list):
             params = np.array(params, dtype=np.float32)
         elif isinstance(params, np.ndarray):
@@ -325,45 +365,105 @@ class Coordinator:
             params = np.array(params, dtype=np.float32)
 
         params = params.flatten()
+        phase = "full_pvt_validation"
+        tracker = get_tracker()
+        tracker.note_workers(max_workers)
+        tracker.begin_full_pvt_check()
 
+        call_index_by_pvt = {}
         pvt_y_pairs = []
-        with ProcessPoolExecutor(max_workers=max_workers) as executor:
-            futures = {executor.submit(A2C_Network_foldedcascode._simulate_single_pvt, pvt, params): pvt for pvt in self.all_pvt_list}
-            for future in as_completed(futures):
-                pvt = futures[future]
-                try:
-                    _, y = future.result()
-                except Exception as e:
-                    print(f"仿真错误: {str(e)}")
-                    y = [0, 0, 0, 5000]
-                pvt_y_pairs.append((pvt, y))
+        batch_completed = False
 
-        # 保持输出顺序稳定
+        try:
+            with ProcessPoolExecutor(max_workers=max_workers) as executor:
+                futures = {}
+                for pvt in self.all_pvt_list:
+                    fut = executor.submit(
+                        A2C_Network_foldedcascode._simulate_single_pvt, pvt, params, phase
+                    )
+                    call_index_by_pvt[pvt] = tracker.begin_call(phase)
+                    futures[fut] = pvt
+
+                for future in as_completed(futures):
+                    pvt = futures[future]
+                    spectre_retries = 0
+                    try:
+                        result = future.result()
+                        if len(result) == 4:
+                            _, y, failed, spectre_retries = result
+                        elif len(result) == 3:
+                            _, y, failed = result
+                        else:
+                            _, y = result
+                            failed = is_failed_result(y)
+                    except Exception as e:
+                        print(f"仿真错误: {str(e)}")
+                        y = list(FAIL_Y_EXCEPTION)
+                        failed = True
+                    tracker.finish_call(
+                        failed=failed,
+                        y=y,
+                        call_id=call_index_by_pvt.get(pvt),
+                        spectre_retries=spectre_retries,
+                    )
+                    pvt_y_pairs.append((pvt, y))
+
+            if len(pvt_y_pairs) == len(self.all_pvt_list):
+                tracker.complete_full_pvt_check(feasible=False)
+                batch_completed = True
+        except Exception as e:
+            print(f"[full_pvt_validation] 批次异常（不记 completed）: {e}")
+            finished_pvts = {p for p, _ in pvt_y_pairs}
+            for pvt, cid in call_index_by_pvt.items():
+                if pvt not in finished_pvts:
+                    tracker.finish_call(failed=True, call_id=cid)
+            raise
+        finally:
+            if not batch_completed and len(pvt_y_pairs) == len(self.all_pvt_list):
+                pass
+
         pvt_y_pairs.sort(key=lambda t: t[0])
-
-        # 统计仿真次数（这次全PVT是额外仿真）
-        self._add_sim_count(len(self.all_pvt_list))
+        self._refresh_simulation_count()
+        # 全 30 角点批次：计数通常 +30，进度 CSV 只写一行（父进程）
+        record_progress(
+            "full_pvt_validation",
+            pvt_y_pairs,
+            expected_pvts=self.all_pvt_list,
+        )
         return pvt_y_pairs
 
+    def _register_full_pvt_feasibility(self, pvt_y_pairs, tag=""):
+        tracker = get_tracker()
+        if not self._meets_final_csv_sample(pvt_y_pairs):
+            return False
+        tracker.record_full_pvt_feasible()
+        is_first = tracker.mark_first_feasible()
+        if is_first:
+            snap = tracker.to_dict()
+            print(
+                f"✅ 首次全PVT可行设计确认 {tag} | "
+                f"first_feasible_call={snap['first_feasible_call']} | "
+                f"first_feasible_time={snap['first_feasible_time_seconds']:.2f}s"
+            )
+        return True
+
     def _save_good_candidate_to_csv(self, pvt_y_pairs, tag=""):
-        """将当前优质样本(全PVT)写入CSV，并更新 best_median_power。"""
+        """将当前优质样本(全PVT)写入CSV，并更新 best_candidate_median_power。"""
         ys = [y for _, y in pvt_y_pairs]
         if len(ys) == 0:
             return
 
         powers = [y[3] for y in ys]
         median_power = float(np.median(powers))
+        current_running_time = get_tracker().elapsed_seconds()
 
-        current_running_time = 0.0
-        if self.overall_start_time is not None:
-            current_running_time = time.time() - self.overall_start_time
+        if median_power < self.best_candidate_median_power:
+            self.candidate_counter += 1
+            self.best_candidate_median_power = median_power
+            get_tracker().set_final_best_metrics(
+                {"best_median_power": float(self.best_candidate_median_power)}
+            )
 
-        # 通过全PVT约束的样本且要求新的Power要更小，记录到csv
-        self.candidate_counter += 1
-        if median_power < self.best_median_power:
-            self.best_median_power = median_power
-
-            # 确保目录存在
             try:
                 os.makedirs(os.path.dirname(self.csv_path), exist_ok=True)
             except Exception:
@@ -376,17 +476,18 @@ class Coordinator:
                     writer.writerow([
                         'Candidate_Index', 'PVT',
                         'Gain', 'GBW', 'PM', 'Power',
-                        'Simulation_Count', 'Eval10_Equiv_Count', 'Running_Time_seconds','best_median_power'
+                        'Simulation_Count',
+                        'Running_Time_seconds', 'best_median_power'
                     ])
+                self._refresh_simulation_count()
                 for pvt, y in pvt_y_pairs:
                     writer.writerow([
                         self.candidate_counter,
                         pvt,
                         y[0], y[1], y[2], y[3],
                         self.simulation_count,
-                        f"{self.eval10_equiv_count:.2f}",
                         f"{current_running_time:.2f}",
-                        self.best_median_power
+                        self.best_candidate_median_power
                     ])
 
             print(f"🎉 {tag} Candidate {self.candidate_counter} | "
@@ -395,33 +496,34 @@ class Coordinator:
                 f"运行时间: {current_running_time/60:.1f} min")
 
     def _maybe_full_pvt_and_log(self, current_pvt_y_pairs, params, tag="", stage=None):
-        """在当前PVT子集上发现优质样本后，触发一次全PVT仿真并记录。"""
-        log_stage = 0 if stage is None else stage
+        """在当前PVT子集上发现优质样本后，触发一次全PVT仿真并记录。
+
+        进度行由 evaluate / _simulate_all_pvt 写入；此处不再写额外进度行。
+        若当前子集已是完整 30 角点，不再重复仿真，也不重复写进度行。
+        """
         if not self._meets_good_sample(current_pvt_y_pairs):
-            self._append_progress_row(log_stage, "stage_gate_failed", tag=tag)
             return
 
         print("!!!!!!!!!!!!!!!!!发现优质样本(当前PVT子集合规)!!!!!!!!!!!!!!!!!!")
         print(f"当前对{len(current_pvt_y_pairs)}个PVT条件进行仿真")
 
-        # 若当前不是全PVT，则触发全PVT仿真
-        if len(current_pvt_y_pairs) != len(self.all_pvt_list):
+        tracker = get_tracker()
+        if not self._has_complete_pvt_coverage(current_pvt_y_pairs):
             print("触发对全部PVT条件仿真")
             full_pvt_y_pairs = self._simulate_all_pvt(params)
         else:
+            tracker.begin_full_pvt_check()
+            tracker.complete_full_pvt_check(feasible=False)
             full_pvt_y_pairs = current_pvt_y_pairs
 
-        # 只有全PVT也合规才写入CSV
-        if self._meets_good_sample(full_pvt_y_pairs):
-            full_paper_score = self._compute_paper_score_from_pairs(full_pvt_y_pairs, aggregate_mode='worst')
-            self._append_progress_row(log_stage, "full_pvt_feasible", tag=tag, paper_score=full_paper_score)
+        if self._register_full_pvt_feasibility(full_pvt_y_pairs, tag=tag):
             self._save_good_candidate_to_csv(full_pvt_y_pairs, tag=tag)
-
-
+            self._checkpoint_tracker(label=f"first_or_feasible|{tag}")
         else:
-            print("⚠️ 该样本在全PVT下未全部满足(Gain>=40, GBW>=5, PM>=55 and PM<=120)，不写入CSV。")
-            full_paper_score = self._compute_paper_score_from_pairs(full_pvt_y_pairs, aggregate_mode='worst')
-            self._append_progress_row(log_stage, "full_pvt_failed", tag=tag, paper_score=full_paper_score)
+            print(
+                "⚠️ 该样本在全PVT下未全部满足"
+                "(Gain>=40, GBW>=5, 55<=PM<=120, Power<=1000)，不写入CSV。"
+            )
 
     def transfer_samples_with_estimation(self,source_agents,target_agent,top_k=60,min_reward_threshold=-3.0,stage=0):
         """
@@ -485,13 +587,18 @@ class Coordinator:
             diffs = []
             print(f"  > 正在对 Agent {str(ag_id)[-4:]} 运行 {len(anchors)} 个锚点仿真...")
             for anchor in anchors:
-                _,_,real_robust,_,pvt_y_pairs= target_agent.evaluate(anchor['state']) # <--- 真实仿真
-                
-                self._add_sim_count(target_agent.last_eval_corner_count)
+                _, _, real_robust, _, pvt_y_pairs = target_agent.evaluate(
+                    anchor['state'], phase="transfer_anchor"
+                )
+                self._refresh_simulation_count()
 
                 if stage in [1, 2, 3]:
-                    # 若当前PVT子集中满足约束，则触发一次全PVT仿真并记录
-                    self._maybe_full_pvt_and_log(pvt_y_pairs, anchor['state'], tag=f"[Anchor|stage={stage}]", stage=stage)
+                    self._maybe_full_pvt_and_log(
+                        pvt_y_pairs,
+                        anchor['state'],
+                        tag=f"[Anchor|stage={stage}]",
+                        stage=stage,
+                    )
 
                 diff = real_robust - anchor['old_reward']
                 diffs.append(diff)
@@ -538,19 +645,20 @@ class Coordinator:
     def inject_initial_samples(self):   #样本注入给最容易的cluster
         if not self.initial_samples:
             print(f"无初始样本")
-            return 
+            return
         easy_idx = self.cluster_order[0][0]  #最容易的cluster编号
-        #agent = self.original_agents[easy_idx]
         print(f"最容易的cluster编号：{easy_idx}")
-        #current_datasets = self.initial_samples
-        current_datasets = random.sample(self.initial_samples,min(100,len(self.initial_samples)))
+        current_datasets = random.sample(self.initial_samples, min(100, len(self.initial_samples)))
         print(f"给Agent_{easy_idx}注入{len(current_datasets)}个初始样本")
         count = 0
         for x in current_datasets:
             x = x[1:]
 
-            # 注入阶段仅做一次评估，不做快筛/双重评估
-            avg,var,robust,_,pvt_y_pairs = self.original_agents[easy_idx].evaluate(x)
+            # 注入阶段仅做一次评估；计数 phase=initial_injection（勿用 stage1）
+            avg, var, robust, _, pvt_y_pairs = self.original_agents[easy_idx].evaluate(
+                x, phase="initial_injection"
+            )
+            self._refresh_simulation_count()
 
             # 若任一PVT下 gain 或 gbw 或 pm <= 0，则直接丢弃
             bad_basic_metric = any((y[0] <= 0 or y[1] <= 0 or y[2] <= 0) for _, y in pvt_y_pairs)
@@ -567,7 +675,7 @@ class Coordinator:
             self.original_agents[easy_idx].rewards.append(robust)
 
             count += 1
-            print(f"当前已注入：{count}个样本")
+            print(f"当前已注入：{count}个样本 | 累计仿真={self.simulation_count}")
 
         self.have_seed[easy_idx] = True
         print(f"初始样本成功注入！cluster_{easy_idx}实际注入{count}个样本")
@@ -701,25 +809,16 @@ class Coordinator:
                 for c in candidates:
                     c = np.array(c)
 
-                    # 候选先做快速筛选
-                    f_avg, f_var, f_robust, _, pvt_y_pairs_fast = agent.evaluate_fast_screen(c)
+                    # 候选先做快速筛选（计数走 stage1，与正式评估同阶段）
+                    f_avg, f_var, f_robust, _, pvt_y_pairs_fast = agent.evaluate_fast_screen(
+                        c, phase="stage1"
+                    )
                     fast_noise_bad = any((y[3] > agent.fast_noise_threshold) for _, y in pvt_y_pairs_fast)
                     if f_robust <= agent.fast_robust_threshold or fast_noise_bad:
                         continue
 
-                    avg,var,robust,_,pvt_y_pairs = agent.evaluate(c)
-
-                    self._add_sim_count(agent.last_eval_corner_count)
-                    paper_score = self._compute_paper_score_from_pairs(pvt_y_pairs, aggregate_mode='mean')
-                    self._append_progress_row(
-                        1,
-                        "candidate_evaluated",
-                        tag=f"agent_{current_cid}",
-                        avg=avg,
-                        var=var,
-                        robust=robust,
-                        paper_score=paper_score,
-                    )
+                    avg, var, robust, _, pvt_y_pairs = agent.evaluate(c, phase="stage1")
+                    self._refresh_simulation_count()
 
                     # robust 太差直接跳过入库，避免污染样本
                     if robust <= -3:
@@ -729,13 +828,17 @@ class Coordinator:
                     before_n = len(agent.states)
                     agent.states.append(c)
 
-                    # 若当前PVT子集中满足约束，则触发一次全PVT仿真并记录
-                    self._maybe_full_pvt_and_log(pvt_y_pairs, c, tag=f"[Stage1|Agent_{current_cid}]", stage=1)
+                    self._maybe_full_pvt_and_log(
+                        pvt_y_pairs, c, tag=f"[Stage1|Agent_{current_cid}]", stage=1
+                    )
                     agent.rewards.append(robust)
-                    print(f"[Stage1][Agent_{current_cid}] 候选已入库: states {before_n}->{len(agent.states)}, reward={robust:.4f}")
+                    print(
+                        f"[Stage1][Agent_{current_cid}] 候选已入库: "
+                        f"states {before_n}->{len(agent.states)}, reward={robust:.4f}"
+                    )
                     if robust > best_reward:
                         best_reward = robust
-                
+
                 agent.candidates = []       #candidates清空，为下一轮新的样本做准备，否则前期低质量样本影响效果
                  
 
@@ -786,25 +889,38 @@ class Coordinator:
         print(f"第一层训练完毕！！！")
     
     def train_second_layer(self,steps_per_agent=30):
-        """(1,2合并),(3,4合并),(0不变直接拉下来)"""
-        print(f"Original Agent begin to integrate")
-        print(f"1,2合并")
-        print(f"Agent_1_samples: {len(self.original_agents[1].states)}个")
-        print(f"Agent_2_samples: {len(self.original_agents[2].states)}个")
+        """按 cluster_order（易→难）合并第1+2、第4+5，保留第3不变拉下。"""
+        ordered_cluster_ids = [cid for cid, _ in self.cluster_order]
+        if len(ordered_cluster_ids) < 5:
+            raise ValueError(
+                f"train_second_layer 需要至少 5 个 cluster，收到 {len(ordered_cluster_ids)}"
+            )
+
+        s0, s1, s2, s3, s4 = ordered_cluster_ids[:5]
+        print(f"Original Agent begin to integrate (by difficulty rank)")
+        print(
+            f"难度排名合并: ({s0},{s1}) | ({s3},{s4}) | 保留 {s2} | "
+            f"ordered={ordered_cluster_ids}"
+        )
 
         stage = 2
 
-        merged_agent_firstone = self.merge_two_clusters(self.original_agents[1],self.original_agents[2],stage)
+        print(f"Agent_{s0}_samples: {len(self.original_agents[s0].states)}个")
+        print(f"Agent_{s1}_samples: {len(self.original_agents[s1].states)}个")
+        merged_agent_firstone = self.merge_two_clusters(
+            self.original_agents[s0], self.original_agents[s1], stage
+        )
         self.merged_agents.append(merged_agent_firstone)
 
-        print(f"Agent_3_samples: {len(self.original_agents[3].states)}个")
-        print(f"Agent_4_samples: {len(self.original_agents[4].states)}个")
-
-        merged_agent_secondone = self.merge_two_clusters(self.original_agents[3],self.original_agents[4],stage)
+        print(f"Agent_{s3}_samples: {len(self.original_agents[s3].states)}个")
+        print(f"Agent_{s4}_samples: {len(self.original_agents[s4].states)}个")
+        merged_agent_secondone = self.merge_two_clusters(
+            self.original_agents[s3], self.original_agents[s4], stage
+        )
         self.merged_agents.append(merged_agent_secondone)
 
-        print(f"Agent_0_samples: {len(self.original_agents[0].states)}")
-        self.merged_agents.append(self.original_agents[0])
+        print(f"Agent_{s2}_samples: {len(self.original_agents[s2].states)} (保留)")
+        self.merged_agents.append(self.original_agents[s2])
 
         for i in range(len(self.merged_agents)-1):   #最后一个不用训练，没变化
 
@@ -821,28 +937,23 @@ class Coordinator:
                 num_to_select = min(2, len(candidates))
                 selected_candidates = random.sample(candidates,num_to_select)
                 for c in selected_candidates:
-                    avg,var,robust,_,pvt_y_pairs = self.merged_agents[i].evaluate(c)
-
-                    self._add_sim_count(self.merged_agents[i].last_eval_corner_count)
-                    paper_score = self._compute_paper_score_from_pairs(pvt_y_pairs, aggregate_mode='mean')
-                    self._append_progress_row(
-                        2,
-                        "candidate_evaluated",
-                        tag=f"merged_agent_{i}",
-                        avg=avg,
-                        var=var,
-                        robust=robust,
-                        paper_score=paper_score,
+                    avg, var, robust, _, pvt_y_pairs = self.merged_agents[i].evaluate(
+                        c, phase="stage2"
                     )
+                    self._refresh_simulation_count()
 
-
-                # 若当前PVT子集中满足约束，则触发一次全PVT仿真并记录
-                    self._maybe_full_pvt_and_log(pvt_y_pairs, c, tag=f"[Stage2|MergedAgent_{i}]", stage=2)
+                    self._maybe_full_pvt_and_log(
+                        pvt_y_pairs, c, tag=f"[Stage2|MergedAgent_{i}]", stage=2
+                    )
                     before_n = len(self.merged_agents[i].states)
                     self.merged_agents[i].states.append(c)
                     self.merged_agents[i].rewards.append(robust)
-                    print(f"[Stage2][MergedAgent_{i}] 候选已入库: states {before_n}->{len(self.merged_agents[i].states)}, reward={robust:.4f}")
-                
+                    print(
+                        f"[Stage2][MergedAgent_{i}] 候选已入库: "
+                        f"states {before_n}->{len(self.merged_agents[i].states)}, "
+                        f"reward={robust:.4f}"
+                    )
+
             self.merged_agents[i].candidates = []
 
     def train_last_layer(self,steps_per_agent=20):
@@ -860,112 +971,367 @@ class Coordinator:
             num_to_select = min(2, len(candidates))
             selected_candidates = random.sample(candidates,num_to_select)
             for c in selected_candidates:
-                avg,var,robust,_,pvt_y_pairs = self.last_agent.evaluate(c)
-
-                self._add_sim_count(self.last_agent.last_eval_corner_count)
-                paper_score = self._compute_paper_score_from_pairs(pvt_y_pairs, aggregate_mode='mean')
-                self._append_progress_row(
-                    3,
-                    "candidate_evaluated",
-                    tag="last_agent",
-                    avg=avg,
-                    var=var,
-                    robust=robust,
-                    paper_score=paper_score,
+                avg, var, robust, _, pvt_y_pairs = self.last_agent.evaluate(
+                    c, phase="stage3"
                 )
+                self._refresh_simulation_count()
                 before_n = len(self.last_agent.states)
                 self.last_agent.states.append(c)
                 self.last_agent.rewards.append(robust)
-                print(f"[Stage3][LastAgent] 候选已入库: states {before_n}->{len(self.last_agent.states)}, reward={robust:.4f}")
+                print(
+                    f"[Stage3][LastAgent] 候选已入库: "
+                    f"states {before_n}->{len(self.last_agent.states)}, reward={robust:.4f}"
+                )
 
-                # 若当前PVT子集中满足约束，则触发一次全PVT仿真并记录
-                self._maybe_full_pvt_and_log(pvt_y_pairs, c, tag="[Stage3|LastAgent]")
+                self._maybe_full_pvt_and_log(
+                    pvt_y_pairs, c, tag="[Stage3|LastAgent]", stage=3
+                )
 
             self.last_agent.candidates = []
 
-        
-        #进行验证
+        # 进行验证（Validation_set 非空时；计数 phase=verify）
         for verification_unit in self.Validation_set:
-            self.last_agent.verify(verification_unit)
-            
+            self.last_agent.verify(verification_unit, phase="verify")
+            self._refresh_simulation_count()
 
     def run(self):
-        self._append_progress_row(0, "run_start", tag="coordinator")
         start_time = time.time()
         print(f"开始训练")
         original_train_iteration = 50
         merged_train_iteration = 50
         final_train_iteration = 50
+        tracker = get_tracker()
+        raised = None
 
-        self.train_first_layer(original_train_iteration)  #仿真次数：20*5*3*5 = 1500次     1500
-        self.train_second_layer(merged_train_iteration)   #仿真次数：25*2*3*10 = 1500次    1500
-        self.train_last_layer(final_train_iteration)      #仿真次数：30*1*3*20 = 1500 次   1500
+        try:
+            self.train_first_layer(original_train_iteration)
+            self._checkpoint_tracker(label="after_stage1")
+            self.train_second_layer(merged_train_iteration)
+            self._checkpoint_tracker(label="after_stage2")
+            self.train_last_layer(final_train_iteration)
+            self._checkpoint_tracker(label="after_stage3")
 
-                                                          #训练的仿真总次数为：2小时30分钟  如果改为5多线程  300+300+300 时间预计30-50分钟    预计可以提升3-5倍
-        endtime = time.time()
+            if tracker.first_feasible_call is not None:
+                tracker.set_termination_reason("first_feasible_found")
+            else:
+                tracker.set_termination_reason("training_completed_no_feasible")
+        except KeyboardInterrupt as e:
+            raised = e
+            tracker.set_termination_reason("keyboard_interrupt")
+            print("[run] KeyboardInterrupt — 保存 Tracker 后重新抛出")
+        except Exception as e:
+            raised = e
+            tracker.set_termination_reason("exception")
+            print(f"[run] 异常: {type(e).__name__}: {e} — 保存 Tracker 后重新抛出")
+        finally:
+            endtime = time.time()
+            try:
+                self._refresh_simulation_count()
+                csv_path = self.save_simulation_count_csv()
+                snap = tracker.to_dict()
+                print(
+                    f"[SimulationTracker] seed={self.seed} | "
+                    f"total={snap['total_attempted_calls']} failed={snap['failed_calls']} | "
+                    f"retry={snap['retry_calls']} | "
+                    f"spectre_retries={snap['spectre_retry_launches']} | "
+                    f"first_feasible_call={snap['first_feasible_call']} | "
+                    f"full_pvt_checks={snap['full_pvt_checks_attempted']}/"
+                    f"{snap['full_pvt_checks_completed']}/"
+                    f"{snap['full_pvt_checks_feasible']} | "
+                    f"termination={snap['termination_reason']} | "
+                    f"csv={csv_path}"
+                )
+                print(f"phase_calls: {snap['phase_calls']}")
+                print(f"总时间：{endtime - start_time}")
+                print(f"Simulation_Count(累计评估尝试): {self.simulation_count}")
+            except Exception as save_err:
+                print(f"[run] finally 保存失败: {save_err}")
+
+        if raised is not None:
+            raise raised
+
+def _restore_tracker_for_cached_prefix(
+    *,
+    samples_from_cache,
+    snap_samples,
+    initial_sampling_simulation_count,
+    clustering_from_cache,
+    snap_cluster,
+    expected_config_id=None,
+    cache_mode="cold",
+):
+    """从 pkl 快照恢复前置阶段仿真次数（仅 restored 模式）。
+
+    cold：不恢复历史次数。旧缓存无可信快照时不得把 CSV 称为完整端到端调用数；
+    不得伪造漏掉的聚类/注入次数。
+    """
+    tracker = get_tracker()
+
+    if cache_mode == "cold":
+        tracker.set_meta(cache_mode="cold", config_id=expected_config_id)
+        print(
+            "[SimulationTracker] cold 模式：不恢复历史 Tracker 次数；"
+            "正式论文统计请确保前置阶段重新运行或 FOLDEDCASCODE_DISABLE_CACHE=1。"
+        )
+        return "cold"
+
+    if samples_from_cache and clustering_from_cache and snap_cluster:
+        status = tracker.restore(
+            snap_cluster,
+            keep_start_time=True,
+            restore_runtime=True,
+            expected_config_id=expected_config_id,
+            allow_legacy=False,
+        )
+        if status == "ok":
+            print(
+                f"[SimulationTracker] restored：已从聚类缓存恢复 | "
+                f"total={tracker.total_attempted_calls} | "
+                f"prefix_runtime={tracker.prefix_runtime_seconds:.2f}s"
+            )
+        elif status == "legacy":
+            print(
+                "[SimulationTracker] legacy 缓存无 config_id，拒绝用于 restored 统计；"
+                "请 cold 重跑或删除旧 pkl。"
+            )
+        elif status == "mismatch":
+            print(
+                "[SimulationTracker] 配置指纹不匹配，拒绝恢复；"
+                "将按 cold 口径继续（次数从当前累计）。"
+            )
+            tracker.set_meta(cache_mode="cold", config_id=expected_config_id)
+        return status
+
+    if samples_from_cache:
+        if snap_samples:
+            status = tracker.restore(
+                snap_samples,
+                keep_start_time=True,
+                restore_runtime=True,
+                expected_config_id=expected_config_id,
+                allow_legacy=False,
+            )
+            if status == "ok":
+                print(
+                    f"[SimulationTracker] restored：已从初始采样缓存恢复 | "
+                    f"total={tracker.total_attempted_calls}"
+                )
+            return status
+        if initial_sampling_simulation_count > 0:
+            print(
+                "[SimulationTracker] 旧版初始采样缓存无 config_id/明细，"
+                "restored 模式拒绝静默回退记账；请 cold 重跑。"
+            )
+            tracker.set_meta(cache_mode="cold", config_id=expected_config_id)
+            return "legacy"
+        print(
+            "[SimulationTracker] 警告：初始采样来自缓存但无仿真次数快照，"
+            "前置阶段计数可能偏少；本次 CSV 不可称为完整端到端调用数。"
+        )
+        tracker.set_meta(time_comparable=False)
+        return "empty"
+
+    if clustering_from_cache and not (samples_from_cache and snap_cluster):
+        print(
+            "[SimulationTracker] 警告：PVT聚类来自缓存但未能恢复 pvt_clustering 计数"
+            "（缺快照；理论上约 30×5=150）。"
+            "不得伪造漏计次数；建议删除对应 grouped/center/sim_tracker pkl 后重跑聚类。"
+        )
+        tracker.set_meta(time_comparable=False)
+    return "empty"
 
 
-        print(f"总时间：{endtime-start_time}")
-        print(f"原始Spice调用总次数：{self.spice_call_count}")
-        print(f"等价10角评估次数：{self.eval10_equiv_count:.2f}")
+def _save_tracker_best_effort(seed, label=""):
+    """异常路径下尽最大可能保存 Tracker CSV。"""
+    try:
+        tracker = get_tracker()
+        path = os.path.join(RESULT_DIRECTORY, f"simulation_count_seed_{seed}.csv")
+        tracker.save_csv(path, seed=seed)
+        latest = os.path.join(RESULT_DIRECTORY, "simulation_count.csv")
+        tracker.save_csv(latest, seed=seed)
+        print(f"[SimulationTracker] best-effort save ({label}): {path}")
+    except Exception as e:
+        print(f"[SimulationTracker] best-effort save 失败 ({label}): {e}")
+
 
 if __name__ == "__main__":
     sys.stdout = Logger(LOG_FILE_PATH)
     print(f"日志文件路径: {LOG_FILE_PATH}")
     print(f"开始时间: {time.strftime('%Y-%m-%d %H:%M:%S', time.localtime())}")
 
-    for seed in [9]:   #（0,10）
+    cache_mode = _env_cache_mode()
+    disable_cache = _env_disable_cache()
+    print(f"[cache] FOLDEDCASCODE_CACHE_MODE={cache_mode} | DISABLE_CACHE={disable_cache}")
+
+    for seed in [9]:  #（0,10）
         pipeline_start_time = time.time()
         np.random.seed(seed)
         random.seed(seed)
+        torch.manual_seed(seed)
+        if torch.cuda.is_available():
+            torch.cuda.manual_seed_all(seed)
+        raised = None
 
-        dbx, initial_sampling_simulation_count = load_samples(seed)
-
-        if dbx is None:
-            print(f"load失败")
-            bounds = generate_initial_bounds_foldedcascode()
-            sampler = InitialSampling_DataSet(300, bounds, seed, pipeline_start_time)
-            dbx = sampler.generate_initial_samples()
-            initial_sampling_simulation_count = sampler.simulation_times
-            if not dbx:
-                print(f"错误：seed={seed} 初始采样未返回任何样本，跳过本 seed")
-                continue
-            save_samples(seed, dbx, initial_sampling_simulation_count)
-        else:
-            print(
-                f"加载初始采样缓存 | 样本数={len(dbx)} | "
-                f"初始采样仿真次数={initial_sampling_simulation_count}"
-            )
-
-        if not dbx:
-            print(f"错误：seed={seed} 无可用初始样本（dbx 为空），跳过本 seed")
-            continue
-
-        grouped_result, center_result = load_results(seed)
-        if grouped_result is None or center_result is None:
-            violation_calculator = Initial_Sampling_With_Constraint_Violation(dbx, seed, 5)
-            grouped_result, center_result = violation_calculator.violation_optimizer()
-            save_results(seed, grouped_result, center_result)
-
-        print(f"grouped_result:{grouped_result}")
-        print(f"center_result:{center_result}")
+        tracker = reset_tracker(start_time=pipeline_start_time)
+        # 进度 CSV 必须在初始采样前创建，覆盖 prior / LHS / 聚类等前置仿真
+        progress_csv_path = os.path.join(
+            RESULT_DIRECTORY, f"FOLDCASCODE_progress_seed_{seed}.csv"
+        )
+        reset_progress_recorder(seed=seed, csv_path=progress_csv_path)
+        print(f"[progress] 已创建 {progress_csv_path}")
 
         bounds = generate_initial_bounds_foldedcascode()
-        coordinator = Coordinator(
-            initial_samples=dbx,
-            grouped_pvt_dict=grouped_result,
-            center_result=center_result,
-            bounds=bounds,
-            n_clusters=5,
-            seed=seed,
-            initial_sampling_simulation_count=initial_sampling_simulation_count,
-            pipeline_start_time=pipeline_start_time,
+        config_id = build_run_config_id(
+            seed, bounds, initial_sample_count=300, n_clusters=5
         )
-
-        coordinator.run()
-
-        end_time = time.time()
-        print(
-            f"Seed_{seed}: 全流程 running time : {end_time - pipeline_start_time:.2f}秒 "
-            f"(含初始采样/PVT聚类/inject/run)"
+        tracker.set_meta(
+            config_id=config_id,
+            cache_mode=cache_mode,
+            pvt_count=30,
+            time_comparable=True,
         )
+        print(f"[config] seed={seed} config_id={config_id}")
+
+        try:
+            samples_from_cache = False
+            dbx = None
+            initial_sampling_simulation_count = 0
+            snap_samples = None
+
+            # cold（默认/论文）：不读缓存，前置阶段全部重跑。
+            # restored：可读缓存并在 config_id 一致时恢复 Tracker。
+            # FOLDEDCASCODE_DISABLE_CACHE=1：强制等同 cold（不读不写 pkl）。
+            allow_read_cache = (cache_mode == "restored") and (not disable_cache)
+            if allow_read_cache:
+                dbx, initial_sampling_simulation_count, snap_samples, _cfg = load_samples(seed)
+                samples_from_cache = dbx is not None
+            else:
+                print(
+                    f"[cache] seed={seed} 使用 cold 口径：跳过样本缓存读取，"
+                    f"将重新运行初始采样（FOLDEDCASCODE_CACHE_MODE={cache_mode}, "
+                    f"DISABLE={disable_cache}）"
+                )
+
+            if not samples_from_cache:
+                print(f"重新进行初始采样 | seed={seed}")
+                sampler = InitialSampling_DataSet(300, bounds, seed, pipeline_start_time)
+                dbx = sampler.generate_initial_samples()
+                initial_sampling_simulation_count = sampler.simulation_times
+                if not dbx:
+                    print(f"错误：seed={seed} 初始采样未返回任何样本，跳过本 seed")
+                    tracker.set_termination_reason("initial_sampling_empty")
+                    _save_tracker_best_effort(seed, "initial_sampling_empty")
+                    continue
+                save_samples(
+                    seed,
+                    dbx,
+                    initial_sampling_simulation_count,
+                    tracker_snapshot=get_tracker().to_dict(),
+                    config_id=config_id,
+                )
+                print(
+                    f"初始采样完成并缓存 | 样本数={len(dbx)} | "
+                    f"初始采样仿真次数={initial_sampling_simulation_count}"
+                )
+                _save_tracker_best_effort(seed, "after_initial_sampling")
+            else:
+                print(
+                    f"加载初始采样缓存 | 样本数={len(dbx)} | "
+                    f"初始采样仿真次数={initial_sampling_simulation_count} | "
+                    f"cache_mode={cache_mode}"
+                )
+
+            if not dbx:
+                print(f"错误：seed={seed} 无可用初始样本（dbx 为空），跳过本 seed")
+                tracker.set_termination_reason("initial_sampling_empty")
+                _save_tracker_best_effort(seed, "empty_dbx")
+                continue
+
+            grouped_result, center_result, snap_cluster = (None, None, None)
+            clustering_from_cache = False
+            if allow_read_cache:
+                grouped_result, center_result, snap_cluster = load_results(seed)
+                clustering_from_cache = (
+                    grouped_result is not None and center_result is not None
+                )
+
+            if not clustering_from_cache:
+                _restore_tracker_for_cached_prefix(
+                    samples_from_cache=samples_from_cache,
+                    snap_samples=snap_samples,
+                    initial_sampling_simulation_count=initial_sampling_simulation_count,
+                    clustering_from_cache=False,
+                    snap_cluster=None,
+                    expected_config_id=config_id,
+                    cache_mode=cache_mode,
+                )
+                violation_calculator = Initial_Sampling_With_Constraint_Violation(
+                    dbx, seed, 5
+                )
+                grouped_result, center_result = violation_calculator.violation_optimizer()
+                save_results(
+                    seed,
+                    grouped_result,
+                    center_result,
+                    tracker_snapshot=get_tracker().to_dict(),
+                    config_id=config_id,
+                )
+                print(
+                    f"PVT聚类完成并缓存 | tracker.total={get_tracker().total_attempted_calls}"
+                )
+                _save_tracker_best_effort(seed, "after_pvt_clustering")
+            else:
+                status = _restore_tracker_for_cached_prefix(
+                    samples_from_cache=samples_from_cache,
+                    snap_samples=snap_samples,
+                    initial_sampling_simulation_count=initial_sampling_simulation_count,
+                    clustering_from_cache=True,
+                    snap_cluster=snap_cluster,
+                    expected_config_id=config_id,
+                    cache_mode=cache_mode,
+                )
+                print(
+                    f"加载PVT聚类缓存 | restore_status={status} | "
+                    f"tracker.total={get_tracker().total_attempted_calls}"
+                )
+
+            print(f"grouped_result:{grouped_result}")
+            print(f"center_result:{center_result}")
+
+            coordinator = Coordinator(
+                initial_samples=dbx,
+                grouped_pvt_dict=grouped_result,
+                center_result=center_result,
+                bounds=bounds,
+                n_clusters=5,
+                seed=seed,
+                initial_sampling_simulation_count=initial_sampling_simulation_count,
+                pipeline_start_time=pipeline_start_time,
+            )
+
+            coordinator.run()
+
+        except KeyboardInterrupt as e:
+            raised = e
+            get_tracker().set_termination_reason("keyboard_interrupt")
+            print(f"Seed_{seed}: KeyboardInterrupt")
+        except Exception as e:
+            raised = e
+            get_tracker().set_termination_reason("exception")
+            print(f"Seed_{seed}: 异常 {type(e).__name__}: {e}")
+        finally:
+            end_time = time.time()
+            _save_tracker_best_effort(seed, "pipeline_finally")
+            snap = get_tracker().to_dict()
+            print(
+                f"Seed_{seed}: SimulationTracker 终态 | {snap}"
+            )
+            print(
+                f"Seed_{seed}: 全流程 running time : "
+                f"{get_tracker().elapsed_seconds():.2f}秒 "
+                f"(wall={end_time - pipeline_start_time:.2f}s) "
+                f"(含初始采样/PVT聚类/inject/run)"
+            )
+
+        if raised is not None:
+            raise raised

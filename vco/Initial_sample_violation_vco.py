@@ -1,21 +1,16 @@
 import numpy as np
 import random
-import math
-import sys
-import time
 from sklearn.cluster import KMeans
-from pvtf_vco import pvtf_vco_circuit
+from A2C_Network_vco import compute_fom_components
+from progress_recorder import record_progress
+from simulation_tracker import (
+    is_failed_result,
+    run_spectre_simulation,
+)
 
-simulate_function = pvtf_vco_circuit
-
-
-# 针对 pvtf_vco_circuit()
-# 指标顺序与 pvtf_vco.py 返回一致: [PhaseNoise(dBc/Hz), OutputSwing(Vpp), Power(mW)]
-specs = {
-    "PhaseNoise": {"bound": -90.0, "weight": -1},      # 目标: <= -90 dBc/Hz
-    "OutputSwing": {"bound": 2.5, "weight": 1},        # 目标: >= 2.5 V
-    "Power": {"bound": 3.0, "weight": -1},             # 目标: <= 3.0 mW
-}
+# 正式约束唯一来源：A2C_Network_vco.SPECS
+# 指标顺序: [PhaseNoise(dBc/Hz), OutputSwing(Vpp), Power(mW)]
+# 违例分量一律来自公共 compute_fom_components()（各 v_i clip 到 [0,1]）
 
 
 class Initial_Sampling_With_Constraint_Violation:
@@ -25,11 +20,11 @@ class Initial_Sampling_With_Constraint_Violation:
         self.PVT_Combination = []  # 5*3*2 的 PVT 组合
         self.grouped_samples = {}
         self.sample_size = sample_size  # 每组需要多少个样本
-        self.PVT_Combination = []
         self.random_gen = random.Random(seed)
         self.seed = seed
 
     def generate_PVT_conbination(self):
+        self.PVT_Combination = []
         for i in range(5):
             for j in range(3):
                 for k in range(2):
@@ -48,33 +43,32 @@ class Initial_Sampling_With_Constraint_Violation:
         if not self.grouped_samples:
             raise ValueError("先调用spilt_into_groups完成样本分组")
 
-        spec_order = list(specs.keys())  # ['PhaseNoise', 'OutputSwing', 'Power']
-
         for pvt, samples in self.grouped_samples.items():
             average_violation = 0.0
             total_violation = 0.0
             for s in samples:
-                results = simulate_function(pvt, s)
+                results = run_spectre_simulation(pvt, s, phase="pvt_clustering")
                 print(f"results:{results}")
+                record_progress("pvt_clustering", [(pvt, results)])
+                if is_failed_result(results):
+                    # 失败样本按最大违例计入，避免污染聚类尺度（已计入 attempted）
+                    total_violation += 3.0
+                    print(f"PVT={pvt} 仿真失败，按最大违例计入")
+                    continue
 
-                for idx, spec_name in enumerate(spec_order):
-                    actual = results[idx]
-
-                    if spec_name in ["PhaseNoise", "Power"]:
-                        # 越小越好：若 actual <= bound，则违例为0；否则按超标比例计
-                        bound = specs[spec_name]["bound"]
-                        denom = abs(bound) if abs(bound) > 1e-12 else 1.0
-                        indicator_violation = max(actual - bound, 0.0) / denom
-                    elif spec_name == "OutputSwing":
-                        # 越大越好：若 actual >= bound，则违例为0；否则按不足比例计
-                        bound = specs[spec_name]["bound"]
-                        denom = abs(bound) if abs(bound) > 1e-12 else 1.0
-                        indicator_violation = max(bound - actual, 0.0) / denom
-                    else:
-                        indicator_violation = 0.0
-
-                    print(f"{spec_name}的违例值：{indicator_violation}")
-                    total_violation += indicator_violation
+                # 正式约束违例一律来自公共 FoM 分量
+                comps = compute_fom_components(results)
+                sample_v = (
+                    float(comps["v_phase_noise"])
+                    + float(comps["v_output_swing"])
+                    + float(comps["v_power"])
+                )
+                print(
+                    f"违例分量 | PhaseNoise:{comps['v_phase_noise']:.4f} "
+                    f"OutputSwing:{comps['v_output_swing']:.4f} "
+                    f"Power:{comps['v_power']:.4f} | sum={sample_v:.4f}"
+                )
+                total_violation += sample_v
 
             average_violation = total_violation / self.sample_size
             print(f"当前PVT:{pvt} | 平均约束违反为：{average_violation}")

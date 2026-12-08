@@ -4,17 +4,16 @@ import math
 import sys
 import time
 from sklearn.cluster import KMeans
-from pvtf_comparator import pvtf_comparator_circuit_compat
+from A2C_Network_comparator import (
+    SPECS,
+    compute_fom_components,
+    is_failed_result,
+)
+from progress_recorder import record_progress
+from simulation_tracker import run_spectre_simulation
 
-simulate_function = pvtf_comparator_circuit_compat
-
-
-# 针对 pvtf_comparator_circuit()
-specs = {
-    "Offset": {"max": 1500, "bound": 650, "weight": -1},
-    "Power": {"max": 200, "bound": 50, "weight": -1},
-    "InputNoise": {"max": 1000, "bound": 30, "weight": -1},
-}
+# 正式约束唯一来源：A2C_Network_comparator.SPECS
+# 违例分量一律来自公共 compute_fom_components()（各 v_i clip 到 [0,1]）
 
 
 class Initial_Sampling_With_Constraint_Violation:
@@ -56,27 +55,33 @@ class Initial_Sampling_With_Constraint_Violation:
         if not self.grouped_samples:
             raise ValueError("先调用spilt_into_groups完成样本分组")
 
-        spec_order = list(specs.keys())  # ['Offset', 'Power', 'InputNoise']
-
         for pvt, samples in self.grouped_samples.items():
             average_violation = 0.0
             total_violation = 0.0
             for s in samples:
-                results = simulate_function(pvt, s)
+                results = run_spectre_simulation(pvt, s, phase="pvt_clustering")
                 print(f"results:{results}")
+                # 每次真实仿真写一行进度（含失败）；不改变聚类违例口径
+                record_progress("pvt_clustering", [(pvt, results)])
+                if is_failed_result(results):
+                    # 失败样本按最大违例计入，避免污染聚类尺度
+                    total_violation += 3.0
+                    print(f"PVT={pvt} 仿真失败，按最大违例计入")
+                    continue
 
-                for idx, spec_name in enumerate(spec_order):
-                    actual = results[idx]
-                    bound = specs[spec_name]["bound"]
-
-                    if spec_name in ["Offset", "Power", "InputNoise"]:
-                        indicator_violation = (max(actual, bound) - bound) / bound
-                    else:
-                        indicator_violation = (min(actual, bound) - bound) / bound
-                        indicator_violation = -indicator_violation
-
-                    print(f"{spec_name}的违例值：{indicator_violation}")
-                    total_violation += indicator_violation
+                # 正式约束违例一律来自公共 FoM 分量
+                comps = compute_fom_components(results)
+                sample_v = (
+                    float(comps["v_offset"])
+                    + float(comps["v_power"])
+                    + float(comps["v_noise"])
+                )
+                print(
+                    f"违例分量 | Offset:{comps['v_offset']:.4f} "
+                    f"Power:{comps['v_power']:.4f} "
+                    f"Noise:{comps['v_noise']:.4f} | sum={sample_v:.4f}"
+                )
+                total_violation += sample_v
 
             average_violation = total_violation / self.sample_size
             print(f"当前PVT:{pvt} | 平均约束违反为：{average_violation}")

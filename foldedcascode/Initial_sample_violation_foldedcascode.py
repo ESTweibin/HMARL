@@ -5,27 +5,18 @@ import sys
 import time
 from sklearn.cluster import KMeans
 
-#from pvtf_foldedcascode_yueshu import pvtf_foldedcascode_circuit
-from pvtf_foldedcascode_yueshu_2 import pvtf_foldedcascode_circuit
-simulate_function=pvtf_foldedcascode_circuit
+from A2C_Network_foldedcascode import SPECS, specs, compute_fom_components, is_failed_result
+from simulation_tracker import run_spectre_simulation
+from progress_recorder import record_progress
 
-
-#针对pvtf_foldedcascode_circuit()
-specs = {
-    'Gain': {'min': 0, 'bound': 60, 'weight': 1},
-    'GBW': {'min': 1e-1, 'bound': 5, 'weight':1},
-    'PM': {'min': 10, 'bound': 55, 'weight': 1},
-    'Power': {'max': 5000, 'bound': 500, 'weight': -1}
-}
-
-#########################
-
+# 正式约束唯一来源：A2C_Network_foldedcascode.SPECS（Gain>=40, GBW>=5, 55<=PM<=120, Power<=1000）
+# specs 与 SPECS 为同一对象，勿在此另维护数值。
+assert specs is SPECS
 
 
 CORNER_MAP = {0: "tt_lib", 1: "ss_lib", 2: "ff_lib", 3: "sf_lib", 4: "fs_lib"}
 VDD_MAP    = {0: 3.20, 1: 3.30, 2: 3.40}
 TEMP_MAP   = {0: -45,  1:  27}
-#TEMP_MAP   = {0: -45,  1:  27,  2: 125}
 
 
 
@@ -72,31 +63,33 @@ class Initial_Sampling_With_Constraint_Violation:
         if not self.grouped_samples:
             raise ValueError("先调用spilt_into_groups完成样本分组")
 
-
-        spec_order = list(specs.keys())  # ['Gain', 'GBW', 'PM', 'Power']
-
         for pvt,samples in self.grouped_samples.items():
             average_violation=0.0   #每个PVT组合的平均违反
             total_violation=0.0     #每个PVT组合对应的10个样本的总违反
             for s in samples:
-                results=simulate_function(pvt,s)   #注意要替换不同的pvt
+                results = run_spectre_simulation(pvt, s, phase="pvt_clustering")
                 print(f"results:{results}")
-                #逐个样本计算指标的违例值
-                for idx,spec_name in enumerate(spec_order):
-                    actual=results[idx]
-                    bound=specs[spec_name]['bound']
+                # 每次真实仿真写一行进度（含失败）；不改变聚类违例口径
+                record_progress("pvt_clustering", [(pvt, results)])
+                if is_failed_result(results):
+                    # 失败样本按最大违例计入，避免污染聚类尺度
+                    total_violation += 4.0
+                    print(f"PVT={pvt} 仿真失败，按最大违例计入")
+                    continue
 
-                    if spec_name in ["Gain","GBW","PM"]:  #三个约束越大越好
-                        indicator_violation=(min(actual,bound)-bound)/bound
-                        indicator_violation=-indicator_violation   #取反为正
-                
-                    elif spec_name=="Power":   #Power越小越好
-                        indicator_violation=(max(actual,bound)-bound)/bound
-                        indicator_violation=indicator_violation   
-
-                    print(f"{spec_name}的违例值：{indicator_violation}")
-                    
-                    total_violation+=indicator_violation
+                # 正式约束违例一律来自公共 FoM 分量（含 PM 区间）
+                comps = compute_fom_components(results)
+                sample_v = (
+                    float(comps["v_gain"])
+                    + float(comps["v_gbw"])
+                    + float(comps["v_pm"])
+                    + float(comps["v_power"])
+                )
+                print(
+                    f"违例分量 | Gain:{comps['v_gain']:.4f} GBW:{comps['v_gbw']:.4f} "
+                    f"PM:{comps['v_pm']:.4f} Power:{comps['v_power']:.4f} | sum={sample_v:.4f}"
+                )
+                total_violation += sample_v
             
             average_violation=total_violation/self.sample_size
             print(f"当前PVT:{pvt} | 平均约束违反为：{average_violation}")
@@ -150,44 +143,3 @@ class Initial_Sampling_With_Constraint_Violation:
         grouped_result,center_result=self.Grouped_by_KMeans_Based_On_Violations()
 
         return grouped_result,center_result
-
-#举个栗子~
-# grouped_result = {
-#     "cluster_0": [
-#         ('012', 0.15),  # PVT组合 '012'，其违例值为 0.15
-#         ('014', 0.12)   # PVT组合 '014'，其违例值为 0.12
-#     ],
-#     "cluster_1": [
-#         ('023', 0.35),  # PVT组合 '023'，其违例值为 0.35
-#         ('054', 0.40)   # PVT组合 '054'，其违例值为 0.40
-#     ],
-#     "cluster_2": [
-#         ('111', 0.55),  # PVT组合 '111'，其违例值为 0.55
-#         ('112', 0.60)   # PVT组合 '112'，其违例值为 0.60
-#     ],
-#     "cluster_3": [
-#         ('205', 0.75),  # PVT组合 '205'，其违例值为 0.75
-#         ('212', 0.78)   # PVT组合 '212'，其违例值为 0.78
-#     ],
-#     "cluster_4": [
-#         ('301', 0.90),  # PVT组合 '301'，其违例值为 0.90
-#         ('313', 0.92)   # PVT组合 '313'，其违例值为 0.92
-#     ]
-# }
-
-                    
-#center_result = {
-#     "cluster_0": 0.135,  # cluster_0 的聚类中心违例值为 0.135
-#     "cluster_1": 0.375,  # cluster_1 的聚类中心违例值为 0.375
-#     "cluster_2": 0.575,  # cluster_2 的聚类中心违例值为 0.575
-#     "cluster_3": 0.765,  # cluster_3 的聚类中心违例值为 0.765
-#     "cluster_4": 0.905   # cluster_4 的聚类中心违例值为 0.905
-# }
-
-
-
-
-        
-
-
-

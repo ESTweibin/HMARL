@@ -37,6 +37,27 @@ SPECTRE_LOCK_FILE = os.path.join(PROCESS_DIR, ".spectre_ahdl.lock")
 # 失败仿真回退值：Gain/GBW/PM 给极差，Power 给极大
 FAIL_RESULT = [-1e6, 0.0, 0.0, 1e9]
 
+# 同进程内最近一次 Spectre 启动统计（父进程经返回值汇总；勿指望跨进程全局同步）
+_LAST_SPECTRE_LAUNCHES = 0
+_LAST_SPECTRE_RETRIES = 0
+
+
+def get_last_spectre_launch_stats():
+    """返回 (launches, retries)。retries=同一 design×PVT 内 AHDL 额外启动次数。"""
+    return int(_LAST_SPECTRE_LAUNCHES), int(_LAST_SPECTRE_RETRIES)
+
+
+def _set_spectre_launch_stats(launches, retries=0):
+    global _LAST_SPECTRE_LAUNCHES, _LAST_SPECTRE_RETRIES
+    _LAST_SPECTRE_LAUNCHES = int(launches)
+    _LAST_SPECTRE_RETRIES = int(retries)
+    try:
+        from simulation_tracker import record_spectre_launch_stats
+
+        record_spectre_launch_stats(launches=launches, retries=retries)
+    except Exception:
+        pass
+
 
 def _log_sim_fail(xyz, stage, err=None, log_file=None):
     msg = f"仿真失败 | PVT={xyz} | 阶段={stage}"
@@ -306,6 +327,7 @@ def pvtf_foldedcascode_circuit(xyz, params):
 
     其中实际仿真电源由 xyz 映射覆盖；VDD 占位仅用于兼容上层参数向量。
     """
+    _set_spectre_launch_stats(0, 0)
     if len(xyz) != 3 or (not str(xyz).isdigit()):
         raise ValueError(f"xyz 非法: {xyz}")
 
@@ -404,6 +426,9 @@ def pvtf_foldedcascode_circuit(xyz, params):
         return FAIL_RESULT.copy()
 
     # 3) 调用 spectre
+    # 计数口径：一次 design×PVT 评估尝试在上层计 1；此处另记实际 Spectre 启动。
+    # AHDL 重试的额外启动由父进程经 get_last_spectre_launch_stats / 返回值汇总到
+    # spectre_retry_launches，不得在子进程悄悄改无法同步的全局计数器。
     cmd = [
         "spectre",
         "-64",
@@ -418,9 +443,17 @@ def pvtf_foldedcascode_circuit(xyz, params):
         raw_dir,
     ]
 
+    spectre_launches = 0
+    spectre_retries = 0
+    _set_spectre_launch_stats(0, 0)
+
     try:
         run_spectre_command(cmd, log_file, cwd=work_dir)
+        spectre_launches = 1
+        _set_spectre_launch_stats(spectre_launches, spectre_retries)
     except Exception as e:
+        spectre_launches = 1
+        _set_spectre_launch_stats(spectre_launches, spectre_retries)
         _log_sim_fail(xyz, "spectre", e, log_file)
         tail = _extract_last_log_lines(log_file, n=120)
         if tail:
@@ -434,7 +467,13 @@ def pvtf_foldedcascode_circuit(xyz, params):
                 shutil.rmtree(ahdl_sim_db, ignore_errors=True)
                 print(f"检测到AHDL编译缓存异常，已清理并重试 | PVT={xyz}")
                 run_spectre_command(cmd, log_file, cwd=work_dir)
+                spectre_launches = 2
+                spectre_retries = 1
+                _set_spectre_launch_stats(spectre_launches, spectre_retries)
             except Exception as e2:
+                spectre_launches = 2
+                spectre_retries = 1
+                _set_spectre_launch_stats(spectre_launches, spectre_retries)
                 _log_sim_fail(xyz, "spectre-retry", e2, log_file)
                 tail2 = _extract_last_log_lines(log_file, n=120)
                 if tail2:
@@ -457,6 +496,7 @@ def pvtf_foldedcascode_circuit(xyz, params):
         except Exception:
             pass
 
+    _set_spectre_launch_stats(spectre_launches, spectre_retries)
     return sanitized
 
 
