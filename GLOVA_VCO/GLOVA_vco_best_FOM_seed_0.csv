@@ -1,0 +1,2 @@
+seed,stage,c_str,eval_id,Phase_Noise,Output_Swing,Power,FOM,best_FOM,best_power,runtime,simulation_count
+0,turbo,011,1,-93.42898602000263,3.324214246187598,3.256601265626851,1.0,1.0,3.256601265626851,0.0,1
