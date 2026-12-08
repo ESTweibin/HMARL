@@ -1,0 +1,7 @@
+Seed,Simulation_Count,Elapsed_seconds,Stage,Event,Tag,Avg_Reward,Var_Reward,Robust,PaperScore,BestPaperScore
+6,0,0.00,0,run_start,rasnil-original,,,,,
+6,430,10185.38,2,candidate_evaluated,iter_1,0.8335741433354193,0.008383769206405139,0.8310590125734978,0.818983344896689,0.818983344896689
+6,430,10185.38,2,stage_gate_failed,[RASNIL|iter=1],,,,,0.818983344896689
+6,431,10207.79,1,candidate_evaluated,iter_2,1.0,0.0,1.0,1.0,1.0
+6,476,11264.26,1,full_pvt_feasible,[RASNIL|iter=2],,,,1.0,1.0
+6,476,11264.26,3,run_done,rasnil-original,,,,,1.0

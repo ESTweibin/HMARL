@@ -1,0 +1,2 @@
+Seed,Simulation_Count,Elapsed_seconds,Stage,Event,Tag,Avg_Reward,Var_Reward,Robust,PaperScore,BestPaperScore
+0,0,0.00,0,run_start,rasnil-original,,,,,

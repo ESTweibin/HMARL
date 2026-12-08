@@ -1,0 +1,106 @@
+日志文件路径: /home/wjfan/wblin_test/rasnil/comparator/my_model_results/log.txt
+开始时间: 2026-05-31 00:47:27
+=== RASNIL-original Comparator baseline run start ===
+Output dir: /home/wjfan/wblin_test/rasnil/comparator/my_model_results
+--- running seed=0 ---
+仿真失败 | PVT=011 | 阶段=spectre-pss | 错误=Spectre exited with code 1 | 日志=/home/wjfan/wblin_test/rasnil/comparator/process_comparator/runs/job_011_960c/spectre_pss.out
+仿真失败 | PVT=011 | 阶段=result-sanitize | 错误=raw_result=[649.3283656681115, 38.8960683469761, nan]
+--- seed=0 done ---
+--- running seed=1 ---
+仿真失败 | PVT=011 | 阶段=spectre-pss | 错误=Spectre exited with code 1 | 日志=/home/wjfan/wblin_test/rasnil/comparator/process_comparator/runs/job_011_3c38/spectre_pss.out
+仿真失败 | PVT=011 | 阶段=result-sanitize | 错误=raw_result=[668.8755151180725, 43.442121608415654, nan]
+--- seed=1 done ---
+--- running seed=2 ---
+仿真失败 | PVT=312 | 阶段=spectre-pss | 错误=Spectre exited with code 1 | 日志=/home/wjfan/wblin_test/rasnil/comparator/process_comparator/runs/job_312_8b5e/spectre_pss.out
+仿真失败 | PVT=312 | 阶段=result-sanitize | 错误=raw_result=[659.9019897159941, 47.342808481115874, nan]
+仿真失败 | PVT=321 | 阶段=spectre-pss | 错误=Spectre exited with code 1 | 日志=/home/wjfan/wblin_test/rasnil/comparator/process_comparator/runs/job_321_c5da/spectre_pss.out
+仿真失败 | PVT=321 | 阶段=result-sanitize | 错误=raw_result=[669.3696958539608, 42.80904610213752, nan]
+仿真失败 | PVT=112 | 阶段=spectre-pss | 错误=Spectre exited with code 1 | 日志=/home/wjfan/wblin_test/rasnil/comparator/process_comparator/runs/job_112_78ad/spectre_pss.out
+仿真失败 | PVT=112 | 阶段=result-sanitize | 错误=raw_result=[675.1697835021275, 37.981523393114365, nan]
+--- seed=2 done ---
+--- running seed=3 ---
+仿真失败 | PVT=102 | 阶段=spectre-pss | 错误=Spectre exited with code 1 | 日志=/home/wjfan/wblin_test/rasnil/comparator/process_comparator/runs/job_102_55db/spectre_pss.out
+仿真失败 | PVT=102 | 阶段=result-sanitize | 错误=raw_result=[636.0981962179046, 45.68838619551153, nan]
+仿真失败 | PVT=322 | 阶段=spectre-pss | 错误=Spectre exited with code 1 | 日志=/home/wjfan/wblin_test/rasnil/comparator/process_comparator/runs/job_322_5db1/spectre_pss.out
+仿真失败 | PVT=322 | 阶段=result-sanitize | 错误=raw_result=[636.6541226539014, 55.79175670789022, nan]
+仿真失败 | PVT=222 | 阶段=spectre-pss | 错误=Spectre exited with code 1 | 日志=/home/wjfan/wblin_test/rasnil/comparator/process_comparator/runs/job_222_3832/spectre_pss.out
+仿真失败 | PVT=222 | 阶段=result-sanitize | 错误=raw_result=[636.3623129339579, 60.206874869186926, nan]
+仿真失败 | PVT=112 | 阶段=spectre-pss | 错误=Spectre exited with code 1 | 日志=/home/wjfan/wblin_test/rasnil/comparator/process_comparator/runs/job_112_e371/spectre_pss.out
+仿真失败 | PVT=112 | 阶段=result-sanitize | 错误=raw_result=[636.0460280119273, 49.149611086942336, nan]
+仿真失败 | PVT=011 | 阶段=spectre-pss | 错误=Spectre exited with code 1 | 日志=/home/wjfan/wblin_test/rasnil/comparator/process_comparator/runs/job_011_b18a/spectre_pss.out
+仿真失败 | PVT=011 | 阶段=result-sanitize | 错误=raw_result=[765.0190895320818, 67.72045005600947, nan]
+仿真失败 | PVT=011 | 阶段=spectre-pss | 错误=Spectre exited with code 1 | 日志=/home/wjfan/wblin_test/rasnil/comparator/process_comparator/runs/job_011_2d81/spectre_pss.out
+仿真失败 | PVT=011 | 阶段=result-sanitize | 错误=raw_result=[764.4240013400249, 39.562731240562016, nan]
+--- seed=3 done ---
+--- running seed=4 ---
+仿真失败 | PVT=011 | 阶段=spectre-pss | 错误=Spectre exited with code 1 | 日志=/home/wjfan/wblin_test/rasnil/comparator/process_comparator/runs/job_011_9668/spectre_pss.out
+仿真失败 | PVT=011 | 阶段=result-sanitize | 错误=raw_result=[659.1418390939907, 52.141478415484045, nan]
+仿真失败 | PVT=011 | 阶段=spectre-pss | 错误=Spectre exited with code 1 | 日志=/home/wjfan/wblin_test/rasnil/comparator/process_comparator/runs/job_011_340e/spectre_pss.out
+仿真失败 | PVT=011 | 阶段=result-sanitize | 错误=raw_result=[668.3421087139152, 40.37506693534206, nan]
+--- seed=4 done ---
+--- running seed=5 ---
+仿真失败 | PVT=002 | 阶段=spectre-pss | 错误=Spectre exited with code 1 | 日志=/home/wjfan/wblin_test/rasnil/comparator/process_comparator/runs/job_002_0759/spectre_pss.out
+仿真失败 | PVT=002 | 阶段=result-sanitize | 错误=raw_result=[640.7139630859593, 44.325470116007985, nan]
+仿真失败 | PVT=102 | 阶段=spectre-pss | 错误=Spectre exited with code 1 | 日志=/home/wjfan/wblin_test/rasnil/comparator/process_comparator/runs/job_102_32d1/spectre_pss.out
+仿真失败 | PVT=102 | 阶段=result-sanitize | 错误=raw_result=[641.7877343358747, 42.60702187892099, nan]
+仿真失败 | PVT=112 | 阶段=spectre-pss | 错误=Spectre exited with code 1 | 日志=/home/wjfan/wblin_test/rasnil/comparator/process_comparator/runs/job_112_441f/spectre_pss.out
+仿真失败 | PVT=112 | 阶段=result-sanitize | 错误=raw_result=[642.0411314200792, 45.86669701117548, nan]
+仿真失败 | PVT=011 | 阶段=spectre-pss | 错误=Spectre exited with code 1 | 日志=/home/wjfan/wblin_test/rasnil/comparator/process_comparator/runs/job_011_5d8e/spectre_pss.out
+仿真失败 | PVT=011 | 阶段=result-sanitize | 错误=raw_result=[656.0817253340456, 59.882005277820575, nan]
+仿真失败 | PVT=011 | 阶段=spectre-pss | 错误=Spectre exited with code 1 | 日志=/home/wjfan/wblin_test/rasnil/comparator/process_comparator/runs/job_011_203a/spectre_pss.out
+仿真失败 | PVT=011 | 阶段=result-sanitize | 错误=raw_result=[641.7973437020663, 71.06849737429842, nan]
+--- seed=5 done ---
+--- running seed=6 ---
+仿真失败 | PVT=201 | 阶段=spectre-pss | 错误=Spectre exited with code 1 | 日志=/home/wjfan/wblin_test/rasnil/comparator/process_comparator/runs/job_201_9ede/spectre_pss.out
+仿真失败 | PVT=201 | 阶段=result-sanitize | 错误=raw_result=[680.4630586840776, 48.75070379713112, nan]
+仿真失败 | PVT=011 | 阶段=spectre-pss | 错误=Spectre exited with code 1 | 日志=/home/wjfan/wblin_test/rasnil/comparator/process_comparator/runs/job_011_c543/spectre_pss.out
+仿真失败 | PVT=011 | 阶段=result-sanitize | 错误=raw_result=[663.1811850379421, 54.462612981535756, nan]
+--- seed=6 done ---
+--- running seed=7 ---
+仿真失败 | PVT=122 | 阶段=spectre-pss | 错误=Spectre exited with code 1 | 日志=/home/wjfan/wblin_test/rasnil/comparator/process_comparator/runs/job_122_1631/spectre_pss.out
+仿真失败 | PVT=122 | 阶段=result-sanitize | 错误=raw_result=[651.9623408920428, 63.791457219149166, nan]
+仿真失败 | PVT=021 | 阶段=spectre-pss | 错误=Spectre exited with code 1 | 日志=/home/wjfan/wblin_test/rasnil/comparator/process_comparator/runs/job_021_ba8d/spectre_pss.out
+仿真失败 | PVT=021 | 阶段=result-sanitize | 错误=raw_result=[646.4009835038809, 65.74926434992676, nan]
+仿真失败 | PVT=011 | 阶段=spectre-pss | 错误=Spectre exited with code 1 | 日志=/home/wjfan/wblin_test/rasnil/comparator/process_comparator/runs/job_011_a65b/spectre_pss.out
+仿真失败 | PVT=011 | 阶段=result-sanitize | 错误=raw_result=[659.6035324339944, 66.22460760936961, nan]
+--- seed=7 done ---
+--- running seed=8 ---
+仿真失败 | PVT=312 | 阶段=spectre-pss | 错误=Spectre exited with code 1 | 日志=/home/wjfan/wblin_test/rasnil/comparator/process_comparator/runs/job_312_0c26/spectre_pss.out
+仿真失败 | PVT=312 | 阶段=result-sanitize | 错误=raw_result=[661.6508998780191, 49.39220807170066, nan]
+仿真失败 | PVT=311 | 阶段=spectre-pss | 错误=Spectre exited with code 1 | 日志=/home/wjfan/wblin_test/rasnil/comparator/process_comparator/runs/job_311_2c1c/spectre_pss.out
+仿真失败 | PVT=311 | 阶段=result-sanitize | 错误=raw_result=[656.6470145741299, 48.43317803933631, nan]
+仿真失败 | PVT=011 | 阶段=spectre-pss | 错误=Spectre exited with code 1 | 日志=/home/wjfan/wblin_test/rasnil/comparator/process_comparator/runs/job_011_9b8d/spectre_pss.out
+仿真失败 | PVT=011 | 阶段=result-sanitize | 错误=raw_result=[638.1154765000563, 57.94821226697735, nan]
+仿真失败 | PVT=011 | 阶段=spectre-pss | 错误=Spectre exited with code 1 | 日志=/home/wjfan/wblin_test/rasnil/comparator/process_comparator/runs/job_011_1dba/spectre_pss.out
+仿真失败 | PVT=011 | 阶段=result-sanitize | 错误=raw_result=[647.1078262260121, 56.94552278856692, nan]
+仿真失败 | PVT=011 | 阶段=spectre-pss | 错误=Spectre exited with code 1 | 日志=/home/wjfan/wblin_test/rasnil/comparator/process_comparator/runs/job_011_a35f/spectre_pss.out
+仿真失败 | PVT=011 | 阶段=result-sanitize | 错误=raw_result=[634.375132396947, 56.58177307515539, nan]
+--- seed=8 done ---
+--- running seed=9 ---
+仿真失败 | PVT=220 | 阶段=spectre-pss | 错误=Spectre exited with code 1 | 日志=/home/wjfan/wblin_test/rasnil/comparator/process_comparator/runs/job_220_1ca5/spectre_pss.out
+仿真失败 | PVT=220 | 阶段=result-sanitize | 错误=raw_result=[663.35877703394, 56.49676395145578, nan]
+仿真失败 | PVT=301 | 阶段=spectre-pss | 错误=Spectre exited with code 1 | 日志=/home/wjfan/wblin_test/rasnil/comparator/process_comparator/runs/job_301_f99f/spectre_pss.out
+仿真失败 | PVT=301 | 阶段=result-sanitize | 错误=raw_result=[674.0744246680474, 45.48945946579652, nan]
+仿真失败 | PVT=212 | 阶段=spectre-pss | 错误=Spectre exited with code 1 | 日志=/home/wjfan/wblin_test/rasnil/comparator/process_comparator/runs/job_212_d398/spectre_pss.out
+仿真失败 | PVT=212 | 阶段=result-sanitize | 错误=raw_result=[671.4108974519295, 57.868833175371975, nan]
+仿真失败 | PVT=211 | 阶段=spectre-pss | 错误=Spectre exited with code 1 | 日志=/home/wjfan/wblin_test/rasnil/comparator/process_comparator/runs/job_211_fd10/spectre_pss.out
+仿真失败 | PVT=211 | 阶段=result-sanitize | 错误=raw_result=[665.6157798239359, 52.68021923015754, nan]
+仿真失败 | PVT=110 | 阶段=spectre-pss | 错误=Spectre exited with code 1 | 日志=/home/wjfan/wblin_test/rasnil/comparator/process_comparator/runs/job_110_64c2/spectre_pss.out
+仿真失败 | PVT=110 | 阶段=result-sanitize | 错误=raw_result=[672.7143730340667, 46.49185208575724, nan]
+仿真失败 | PVT=422 | 阶段=spectre-pss | 错误=Spectre exited with code 1 | 日志=/home/wjfan/wblin_test/rasnil/comparator/process_comparator/runs/job_422_a4ce/spectre_pss.out
+仿真失败 | PVT=422 | 阶段=result-sanitize | 错误=raw_result=[675.697554957999, 55.301809984961224, nan]
+仿真失败 | PVT=402 | 阶段=spectre-pss | 错误=Spectre exited with code 1 | 日志=/home/wjfan/wblin_test/rasnil/comparator/process_comparator/runs/job_402_2fcd/spectre_pss.out
+仿真失败 | PVT=402 | 阶段=result-sanitize | 错误=raw_result=[672.9435567660591, 45.966394865968745, nan]
+仿真失败 | PVT=001 | 阶段=spectre-pss | 错误=Spectre exited with code 1 | 日志=/home/wjfan/wblin_test/rasnil/comparator/process_comparator/runs/job_001_437d/spectre_pss.out
+仿真失败 | PVT=001 | 阶段=result-sanitize | 错误=raw_result=[670.3581662259594, 45.0516090721698, nan]
+仿真失败 | PVT=000 | 阶段=spectre-pss | 错误=Spectre exited with code 1 | 日志=/home/wjfan/wblin_test/rasnil/comparator/process_comparator/runs/job_000_0c76/spectre_pss.out
+仿真失败 | PVT=000 | 阶段=result-sanitize | 错误=raw_result=[666.0573224379629, 44.218540147570295, nan]
+仿真失败 | PVT=322 | 阶段=spectre-pss | 错误=Spectre exited with code 1 | 日志=/home/wjfan/wblin_test/rasnil/comparator/process_comparator/runs/job_322_e001/spectre_pss.out
+仿真失败 | PVT=322 | 阶段=result-sanitize | 错误=raw_result=[633.6410695140238, 45.62764186306021, nan]
+仿真失败 | PVT=402 | 阶段=spectre-pss | 错误=Spectre exited with code 1 | 日志=/home/wjfan/wblin_test/rasnil/comparator/process_comparator/runs/job_402_866d/spectre_pss.out
+仿真失败 | PVT=402 | 阶段=result-sanitize | 错误=raw_result=[632.9946249938878, 38.828209421719535, nan]
+仿真失败 | PVT=202 | 阶段=spectre-pss | 错误=Spectre exited with code 1 | 日志=/home/wjfan/wblin_test/rasnil/comparator/process_comparator/runs/job_202_d3ec/spectre_pss.out
+仿真失败 | PVT=202 | 阶段=result-sanitize | 错误=raw_result=[632.2877911439928, 41.85707917765255, nan]
+--- seed=9 done ---
+=== RASNIL-original Comparator baseline run done ===
+结束时间: 2026-06-01 13:46:48
