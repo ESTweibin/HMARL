@@ -1,0 +1,221 @@
+// Generated for: spectre
+// Generated on: May  1 23:19:31 2026
+// Design library name: VCO_65
+// Design cell name: vco
+// Design view name: schematic
+simulator lang=spectre
+global 0
+parameters f1=1 f10=1 f7=8 f8=8 f9=8 l1=100n l10=100n l11=100n l12=100n \
+    l13=100n l2=100n l3=100n f11=1 l4=100n l5=100n l6=100n l7=100n l8=100n \
+    l9=100n w1=3.2u w10=1.6u w11=1.6u w12=900n f12=1 w13=900n w2=2.2u \
+    w3=2.5u w4=2.5u w5=2.5u w6=2.5u w7=4u w8=4u w9=4u vc=0.9 f13=1 f2=1 \
+    f3=4 f4=4 f5=4 f6=4
+include "/home/minlei/PPK/T65ANALOG/tsmcN65/../models/spectre/toplevel.scs" section=tt_lib
+
+// Library name: VCO_65
+// Cell name: INUHDV3
+// View name: schematic
+subckt INUHDV3 I VDD VSS ZN
+    MM12 (ZN I VSS VSS) nch l=l2 w=w2 m=1 nf=f2 sd=200n \
+        ad=((f2-int(f2/2)*2)*(1.75e-07+((f2-1)*2e-07)/2+0)+(f2+1-int((f2+1)/2)*2)*((f2/2)*2e-07))*w2/f2 \
+        as=((f2-int(f2/2)*2)*(1.75e-07+((f2-1)*2e-07)/2+0)+(f2+1-int((f2+1)/2)*2)*(1.75e-07+1.75e-07+(f2/2-1)*2e-07+0+0))*w2/f2 \
+        pd=(f2-int(f2/2)*2)*((1.75e-07+((f2-1)*2e-07)/2+0)*2+(f2+1)*w2/f2)+(f2+1-int((f2+1)/2)*2)*(((f2/2)*2e-07)*2+f2*w2/f2) \
+        ps=(f2-int(f2/2)*2)*((1.75e-07+((f2-1)*2e-07)/2+0)*2+(f2+1)*w2/f2)+(f2+1-int((f2+1)/2)*2)*((1.75e-07+1.75e-07+(f2/2-1)*2e-07+0+0)*2+(f2+2)*w2/f2) \
+        nrd=(f2-int(f2/2)*2)*(1e-07*1e-07/(1e-07+1e-07*(f2-1))/w2/f2)+(f2+1-int((f2+1)/2)*2)*(1e-07/f2/w2/f2) \
+        nrs=(f2-int(f2/2)*2)*(1e-07*1e-07/(1e-07+1e-07*(f2-1))/w2/f2)+(f2+1-int((f2+1)/2)*2)*(1e-07*1e-07*1e-07/(1e-07*1e-07*(f2-2)+1e-07*(1e-07+1e-07))/w2/f2) \
+        sa=1/(0.0+1.0/(1.75e-07+(0.5*l2)+0*(2e-07+l2)))-(0.5*l2) \
+        sb=1/(0.0+1.0/(1.75e-07+(0.5*l2)+0*(2e-07+l2)))-(0.5*l2) sca=0 \
+        scb=0 scc=0
+    MM13 (ZN I VDD VDD) pch l=l1 w=w1 m=1 nf=f1 sd=200n \
+        ad=((f1-int(f1/2)*2)*(1.75e-07+((f1-1)*2e-07)/2+0)+(f1+1-int((f1+1)/2)*2)*((f1/2)*2e-07))*w1/f1 \
+        as=((f1-int(f1/2)*2)*(1.75e-07+((f1-1)*2e-07)/2+0)+(f1+1-int((f1+1)/2)*2)*(1.75e-07+1.75e-07+(f1/2-1)*2e-07+0+0))*w1/f1 \
+        pd=(f1-int(f1/2)*2)*((1.75e-07+((f1-1)*2e-07)/2+0)*2+(f1+1)*w1/f1)+(f1+1-int((f1+1)/2)*2)*(((f1/2)*2e-07)*2+f1*w1/f1) \
+        ps=(f1-int(f1/2)*2)*((1.75e-07+((f1-1)*2e-07)/2+0)*2+(f1+1)*w1/f1)+(f1+1-int((f1+1)/2)*2)*((1.75e-07+1.75e-07+(f1/2-1)*2e-07+0+0)*2+(f1+2)*w1/f1) \
+        nrd=(f1-int(f1/2)*2)*(1e-07*1e-07/(1e-07+1e-07*(f1-1))/w1/f1)+(f1+1-int((f1+1)/2)*2)*(1e-07/f1/w1/f1) \
+        nrs=(f1-int(f1/2)*2)*(1e-07*1e-07/(1e-07+1e-07*(f1-1))/w1/f1)+(f1+1-int((f1+1)/2)*2)*(1e-07*1e-07*1e-07/(1e-07*1e-07*(f1-2)+1e-07*(1e-07+1e-07))/w1/f1) \
+        sa=1/(0.0+1.0/(1.75e-07+(0.5*l1)+0*(2e-07+l1)))-(0.5*l1) \
+        sb=1/(0.0+1.0/(1.75e-07+(0.5*l1)+0*(2e-07+l1)))-(0.5*l1) sca=0 \
+        scb=0 scc=0
+ends INUHDV3
+// End of subcircuit definition.
+
+// Library name: VCO_65
+// Cell name: Tune
+// View name: schematic
+subckt Tune EN_VCO Tune VDD VSS Vi Vo
+    NM7 (Vi net015 Vo VSS) nch l=l6 w=w6 m=1 nf=f6 sd=200n \
+        ad=((f6-int(f6/2)*2)*(1.75e-07+((f6-1)*2e-07)/2+0)+(f6+1-int((f6+1)/2)*2)*((f6/2)*2e-07))*w6/f6 \
+        as=((f6-int(f6/2)*2)*(1.75e-07+((f6-1)*2e-07)/2+0)+(f6+1-int((f6+1)/2)*2)*(1.75e-07+1.75e-07+(f6/2-1)*2e-07+0+0))*w6/f6 \
+        pd=(f6-int(f6/2)*2)*((1.75e-07+((f6-1)*2e-07)/2+0)*2+(f6+1)*w6/f6)+(f6+1-int((f6+1)/2)*2)*(((f6/2)*2e-07)*2+f6*w6/f6) \
+        ps=(f6-int(f6/2)*2)*((1.75e-07+((f6-1)*2e-07)/2+0)*2+(f6+1)*w6/f6)+(f6+1-int((f6+1)/2)*2)*((1.75e-07+1.75e-07+(f6/2-1)*2e-07+0+0)*2+(f6+2)*w6/f6) \
+        nrd=(f6-int(f6/2)*2)*(1e-07*1e-07/(1e-07+1e-07*(f6-1))/w6/f6)+(f6+1-int((f6+1)/2)*2)*(1e-07/f6/w6/f6) \
+        nrs=(f6-int(f6/2)*2)*(1e-07*1e-07/(1e-07+1e-07*(f6-1))/w6/f6)+(f6+1-int((f6+1)/2)*2)*(1e-07*1e-07*1e-07/(1e-07*1e-07*(f6-2)+1e-07*(1e-07+1e-07))/w6/f6) \
+        sa=1/(0.0+1.0/(1.75e-07+(0.5*l6)+0*(2e-07+l6)))-(0.5*l6) \
+        sb=1/(0.0+1.0/(1.75e-07+(0.5*l6)+0*(2e-07+l6)))-(0.5*l6) sca=0 \
+        scb=0 scc=0
+    NM6 (net018 EN_VCO VSS VSS) nch l=l5 w=w5 m=1 nf=f5 sd=200n \
+        ad=((f5-int(f5/2)*2)*(1.75e-07+((f5-1)*2e-07)/2+0)+(f5+1-int((f5+1)/2)*2)*((f5/2)*2e-07))*w5/f5 \
+        as=((f5-int(f5/2)*2)*(1.75e-07+((f5-1)*2e-07)/2+0)+(f5+1-int((f5+1)/2)*2)*(1.75e-07+1.75e-07+(f5/2-1)*2e-07+0+0))*w5/f5 \
+        pd=(f5-int(f5/2)*2)*((1.75e-07+((f5-1)*2e-07)/2+0)*2+(f5+1)*w5/f5)+(f5+1-int((f5+1)/2)*2)*(((f5/2)*2e-07)*2+f5*w5/f5) \
+        ps=(f5-int(f5/2)*2)*((1.75e-07+((f5-1)*2e-07)/2+0)*2+(f5+1)*w5/f5)+(f5+1-int((f5+1)/2)*2)*((1.75e-07+1.75e-07+(f5/2-1)*2e-07+0+0)*2+(f5+2)*w5/f5) \
+        nrd=(f5-int(f5/2)*2)*(1e-07*1e-07/(1e-07+1e-07*(f5-1))/w5/f5)+(f5+1-int((f5+1)/2)*2)*(1e-07/f5/w5/f5) \
+        nrs=(f5-int(f5/2)*2)*(1e-07*1e-07/(1e-07+1e-07*(f5-1))/w5/f5)+(f5+1-int((f5+1)/2)*2)*(1e-07*1e-07*1e-07/(1e-07*1e-07*(f5-2)+1e-07*(1e-07+1e-07))/w5/f5) \
+        sa=1/(0.0+1.0/(1.75e-07+(0.5*l5)+0*(2e-07+l5)))-(0.5*l5) \
+        sb=1/(0.0+1.0/(1.75e-07+(0.5*l5)+0*(2e-07+l5)))-(0.5*l5) sca=0 \
+        scb=0 scc=0
+    NM5 (net015 net018 VSS VSS) nch l=l4 w=w4 m=1 nf=f4 sd=200n \
+        ad=((f4-int(f4/2)*2)*(1.75e-07+((f4-1)*2e-07)/2+0)+(f4+1-int((f4+1)/2)*2)*((f4/2)*2e-07))*w4/f4 \
+        as=((f4-int(f4/2)*2)*(1.75e-07+((f4-1)*2e-07)/2+0)+(f4+1-int((f4+1)/2)*2)*(1.75e-07+1.75e-07+(f4/2-1)*2e-07+0+0))*w4/f4 \
+        pd=(f4-int(f4/2)*2)*((1.75e-07+((f4-1)*2e-07)/2+0)*2+(f4+1)*w4/f4)+(f4+1-int((f4+1)/2)*2)*(((f4/2)*2e-07)*2+f4*w4/f4) \
+        ps=(f4-int(f4/2)*2)*((1.75e-07+((f4-1)*2e-07)/2+0)*2+(f4+1)*w4/f4)+(f4+1-int((f4+1)/2)*2)*((1.75e-07+1.75e-07+(f4/2-1)*2e-07+0+0)*2+(f4+2)*w4/f4) \
+        nrd=(f4-int(f4/2)*2)*(1e-07*1e-07/(1e-07+1e-07*(f4-1))/w4/f4)+(f4+1-int((f4+1)/2)*2)*(1e-07/f4/w4/f4) \
+        nrs=(f4-int(f4/2)*2)*(1e-07*1e-07/(1e-07+1e-07*(f4-1))/w4/f4)+(f4+1-int((f4+1)/2)*2)*(1e-07*1e-07*1e-07/(1e-07*1e-07*(f4-2)+1e-07*(1e-07+1e-07))/w4/f4) \
+        sa=1/(0.0+1.0/(1.75e-07+(0.5*l4)+0*(2e-07+l4)))-(0.5*l4) \
+        sb=1/(0.0+1.0/(1.75e-07+(0.5*l4)+0*(2e-07+l4)))-(0.5*l4) sca=0 \
+        scb=0 scc=0
+    NM4 (net015 EN_VCO Tune VSS) nch l=l3 w=w3 m=1 nf=f3 sd=200n \
+        ad=((f3-int(f3/2)*2)*(1.75e-07+((f3-1)*2e-07)/2+0)+(f3+1-int((f3+1)/2)*2)*((f3/2)*2e-07))*w3/f3 \
+        as=((f3-int(f3/2)*2)*(1.75e-07+((f3-1)*2e-07)/2+0)+(f3+1-int((f3+1)/2)*2)*(1.75e-07+1.75e-07+(f3/2-1)*2e-07+0+0))*w3/f3 \
+        pd=(f3-int(f3/2)*2)*((1.75e-07+((f3-1)*2e-07)/2+0)*2+(f3+1)*w3/f3)+(f3+1-int((f3+1)/2)*2)*(((f3/2)*2e-07)*2+f3*w3/f3) \
+        ps=(f3-int(f3/2)*2)*((1.75e-07+((f3-1)*2e-07)/2+0)*2+(f3+1)*w3/f3)+(f3+1-int((f3+1)/2)*2)*((1.75e-07+1.75e-07+(f3/2-1)*2e-07+0+0)*2+(f3+2)*w3/f3) \
+        nrd=(f3-int(f3/2)*2)*(1e-07*1e-07/(1e-07+1e-07*(f3-1))/w3/f3)+(f3+1-int((f3+1)/2)*2)*(1e-07/f3/w3/f3) \
+        nrs=(f3-int(f3/2)*2)*(1e-07*1e-07/(1e-07+1e-07*(f3-1))/w3/f3)+(f3+1-int((f3+1)/2)*2)*(1e-07*1e-07*1e-07/(1e-07*1e-07*(f3-2)+1e-07*(1e-07+1e-07))/w3/f3) \
+        sa=1/(0.0+1.0/(1.75e-07+(0.5*l3)+0*(2e-07+l3)))-(0.5*l3) \
+        sb=1/(0.0+1.0/(1.75e-07+(0.5*l3)+0*(2e-07+l3)))-(0.5*l3) sca=0 \
+        scb=0 scc=0
+    PM4 (Vo net018 Vi VDD) pch l=l8 w=w8 m=1 nf=f8 sd=200n \
+        ad=((f8-int(f8/2)*2)*(1.75e-07+((f8-1)*2e-07)/2+0)+(f8+1-int((f8+1)/2)*2)*((f8/2)*2e-07))*w8/f8 \
+        as=((f8-int(f8/2)*2)*(1.75e-07+((f8-1)*2e-07)/2+0)+(f8+1-int((f8+1)/2)*2)*(1.75e-07+1.75e-07+(f8/2-1)*2e-07+0+0))*w8/f8 \
+        pd=(f8-int(f8/2)*2)*((1.75e-07+((f8-1)*2e-07)/2+0)*2+(f8+1)*w8/f8)+(f8+1-int((f8+1)/2)*2)*(((f8/2)*2e-07)*2+f8*w8/f8) \
+        ps=(f8-int(f8/2)*2)*((1.75e-07+((f8-1)*2e-07)/2+0)*2+(f8+1)*w8/f8)+(f8+1-int((f8+1)/2)*2)*((1.75e-07+1.75e-07+(f8/2-1)*2e-07+0+0)*2+(f8+2)*w8/f8) \
+        nrd=(f8-int(f8/2)*2)*(1e-07*1e-07/(1e-07+1e-07*(f8-1))/w8/f8)+(f8+1-int((f8+1)/2)*2)*(1e-07/f8/w8/f8) \
+        nrs=(f8-int(f8/2)*2)*(1e-07*1e-07/(1e-07+1e-07*(f8-1))/w8/f8)+(f8+1-int((f8+1)/2)*2)*(1e-07*1e-07*1e-07/(1e-07*1e-07*(f8-2)+1e-07*(1e-07+1e-07))/w8/f8) \
+        sa=1/(0.0+1.0/(1.75e-07+(0.5*l8)+0*(2e-07+l8)))-(0.5*l8) \
+        sb=1/(0.0+1.0/(1.75e-07+(0.5*l8)+0*(2e-07+l8)))-(0.5*l8) sca=0 \
+        scb=0 scc=0
+    PM5 (net018 EN_VCO VDD VDD) pch l=l9 w=w9 m=1 nf=f9 sd=200n \
+        ad=((f9-int(f9/2)*2)*(1.75e-07+((f9-1)*2e-07)/2+0)+(f9+1-int((f9+1)/2)*2)*((f9/2)*2e-07))*w9/f9 \
+        as=((f9-int(f9/2)*2)*(1.75e-07+((f9-1)*2e-07)/2+0)+(f9+1-int((f9+1)/2)*2)*(1.75e-07+1.75e-07+(f9/2-1)*2e-07+0+0))*w9/f9 \
+        pd=(f9-int(f9/2)*2)*((1.75e-07+((f9-1)*2e-07)/2+0)*2+(f9+1)*w9/f9)+(f9+1-int((f9+1)/2)*2)*(((f9/2)*2e-07)*2+f9*w9/f9) \
+        ps=(f9-int(f9/2)*2)*((1.75e-07+((f9-1)*2e-07)/2+0)*2+(f9+1)*w9/f9)+(f9+1-int((f9+1)/2)*2)*((1.75e-07+1.75e-07+(f9/2-1)*2e-07+0+0)*2+(f9+2)*w9/f9) \
+        nrd=(f9-int(f9/2)*2)*(1e-07*1e-07/(1e-07+1e-07*(f9-1))/w9/f9)+(f9+1-int((f9+1)/2)*2)*(1e-07/f9/w9/f9) \
+        nrs=(f9-int(f9/2)*2)*(1e-07*1e-07/(1e-07+1e-07*(f9-1))/w9/f9)+(f9+1-int((f9+1)/2)*2)*(1e-07*1e-07*1e-07/(1e-07*1e-07*(f9-2)+1e-07*(1e-07+1e-07))/w9/f9) \
+        sa=1/(0.0+1.0/(1.75e-07+(0.5*l9)+0*(2e-07+l9)))-(0.5*l9) \
+        sb=1/(0.0+1.0/(1.75e-07+(0.5*l9)+0*(2e-07+l9)))-(0.5*l9) sca=0 \
+        scb=0 scc=0
+    PM3 (net015 net018 Tune VDD) pch l=l7 w=w7 m=1 nf=f7 sd=200n \
+        ad=((f7-int(f7/2)*2)*(1.75e-07+((f7-1)*2e-07)/2+0)+(f7+1-int((f7+1)/2)*2)*((f7/2)*2e-07))*w7/f7 \
+        as=((f7-int(f7/2)*2)*(1.75e-07+((f7-1)*2e-07)/2+0)+(f7+1-int((f7+1)/2)*2)*(1.75e-07+1.75e-07+(f7/2-1)*2e-07+0+0))*w7/f7 \
+        pd=(f7-int(f7/2)*2)*((1.75e-07+((f7-1)*2e-07)/2+0)*2+(f7+1)*w7/f7)+(f7+1-int((f7+1)/2)*2)*(((f7/2)*2e-07)*2+f7*w7/f7) \
+        ps=(f7-int(f7/2)*2)*((1.75e-07+((f7-1)*2e-07)/2+0)*2+(f7+1)*w7/f7)+(f7+1-int((f7+1)/2)*2)*((1.75e-07+1.75e-07+(f7/2-1)*2e-07+0+0)*2+(f7+2)*w7/f7) \
+        nrd=(f7-int(f7/2)*2)*(1e-07*1e-07/(1e-07+1e-07*(f7-1))/w7/f7)+(f7+1-int((f7+1)/2)*2)*(1e-07/f7/w7/f7) \
+        nrs=(f7-int(f7/2)*2)*(1e-07*1e-07/(1e-07+1e-07*(f7-1))/w7/f7)+(f7+1-int((f7+1)/2)*2)*(1e-07*1e-07*1e-07/(1e-07*1e-07*(f7-2)+1e-07*(1e-07+1e-07))/w7/f7) \
+        sa=1/(0.0+1.0/(1.75e-07+(0.5*l7)+0*(2e-07+l7)))-(0.5*l7) \
+        sb=1/(0.0+1.0/(1.75e-07+(0.5*l7)+0*(2e-07+l7)))-(0.5*l7) sca=0 \
+        scb=0 scc=0
+ends Tune
+// End of subcircuit definition.
+
+// Library name: VCO_65
+// Cell name: CLKNAND2UHDV2
+// View name: schematic
+subckt CLKNAND2UHDV2 A1 A2 VDD VSS ZN
+    MM0 (ZN A2 VDD VDD) pch l=l10 w=w10 m=1 nf=f10 sd=200n \
+        ad=((f10-int(f10/2)*2)*(1.75e-07+((f10-1)*2e-07)/2+0)+(f10+1-int((f10+1)/2)*2)*((f10/2)*2e-07))*w10/f10 \
+        as=((f10-int(f10/2)*2)*(1.75e-07+((f10-1)*2e-07)/2+0)+(f10+1-int((f10+1)/2)*2)*(1.75e-07+1.75e-07+(f10/2-1)*2e-07+0+0))*w10/f10 \
+        pd=(f10-int(f10/2)*2)*((1.75e-07+((f10-1)*2e-07)/2+0)*2+(f10+1)*w10/f10)+(f10+1-int((f10+1)/2)*2)*(((f10/2)*2e-07)*2+f10*w10/f10) \
+        ps=(f10-int(f10/2)*2)*((1.75e-07+((f10-1)*2e-07)/2+0)*2+(f10+1)*w10/f10)+(f10+1-int((f10+1)/2)*2)*((1.75e-07+1.75e-07+(f10/2-1)*2e-07+0+0)*2+(f10+2)*w10/f10) \
+        nrd=(f10-int(f10/2)*2)*(1e-07*1e-07/(1e-07+1e-07*(f10-1))/w10/f10)+(f10+1-int((f10+1)/2)*2)*(1e-07/f10/w10/f10) \
+        nrs=(f10-int(f10/2)*2)*(1e-07*1e-07/(1e-07+1e-07*(f10-1))/w10/f10)+(f10+1-int((f10+1)/2)*2)*(1e-07*1e-07*1e-07/(1e-07*1e-07*(f10-2)+1e-07*(1e-07+1e-07))/w10/f10) \
+        sa=1/(0.0+1.0/(1.75e-07+(0.5*l10)+0*(2e-07+l10)))-(0.5*l10) \
+        sb=1/(0.0+1.0/(1.75e-07+(0.5*l10)+0*(2e-07+l10)))-(0.5*l10) sca=0 \
+        scb=0 scc=0
+    MM2 (ZN A1 VDD VDD) pch l=l11 w=w11 m=1 nf=f11 sd=200n \
+        ad=((f11-int(f11/2)*2)*(1.75e-07+((f11-1)*2e-07)/2+0)+(f11+1-int((f11+1)/2)*2)*((f11/2)*2e-07))*w11/f11 \
+        as=((f11-int(f11/2)*2)*(1.75e-07+((f11-1)*2e-07)/2+0)+(f11+1-int((f11+1)/2)*2)*(1.75e-07+1.75e-07+(f11/2-1)*2e-07+0+0))*w11/f11 \
+        pd=(f11-int(f11/2)*2)*((1.75e-07+((f11-1)*2e-07)/2+0)*2+(f11+1)*w11/f11)+(f11+1-int((f11+1)/2)*2)*(((f11/2)*2e-07)*2+f11*w11/f11) \
+        ps=(f11-int(f11/2)*2)*((1.75e-07+((f11-1)*2e-07)/2+0)*2+(f11+1)*w11/f11)+(f11+1-int((f11+1)/2)*2)*((1.75e-07+1.75e-07+(f11/2-1)*2e-07+0+0)*2+(f11+2)*w11/f11) \
+        nrd=(f11-int(f11/2)*2)*(1e-07*1e-07/(1e-07+1e-07*(f11-1))/w11/f11)+(f11+1-int((f11+1)/2)*2)*(1e-07/f11/w11/f11) \
+        nrs=(f11-int(f11/2)*2)*(1e-07*1e-07/(1e-07+1e-07*(f11-1))/w11/f11)+(f11+1-int((f11+1)/2)*2)*(1e-07*1e-07*1e-07/(1e-07*1e-07*(f11-2)+1e-07*(1e-07+1e-07))/w11/f11) \
+        sa=1/(0.0+1.0/(1.75e-07+(0.5*l11)+0*(2e-07+l11)))-(0.5*l11) \
+        sb=1/(0.0+1.0/(1.75e-07+(0.5*l11)+0*(2e-07+l11)))-(0.5*l11) sca=0 \
+        scb=0 scc=0
+    MM5 (net16 A2 VSS VSS) nch l=l13 w=w13 m=1 nf=f13 sd=200n \
+        ad=((f13-int(f13/2)*2)*(1.75e-07+((f13-1)*2e-07)/2+0)+(f13+1-int((f13+1)/2)*2)*((f13/2)*2e-07))*w13/f13 \
+        as=((f13-int(f13/2)*2)*(1.75e-07+((f13-1)*2e-07)/2+0)+(f13+1-int((f13+1)/2)*2)*(1.75e-07+1.75e-07+(f13/2-1)*2e-07+0+0))*w13/f13 \
+        pd=(f13-int(f13/2)*2)*((1.75e-07+((f13-1)*2e-07)/2+0)*2+(f13+1)*w13/f13)+(f13+1-int((f13+1)/2)*2)*(((f13/2)*2e-07)*2+f13*w13/f13) \
+        ps=(f13-int(f13/2)*2)*((1.75e-07+((f13-1)*2e-07)/2+0)*2+(f13+1)*w13/f13)+(f13+1-int((f13+1)/2)*2)*((1.75e-07+1.75e-07+(f13/2-1)*2e-07+0+0)*2+(f13+2)*w13/f13) \
+        nrd=(f13-int(f13/2)*2)*(1e-07*1e-07/(1e-07+1e-07*(f13-1))/w13/f13)+(f13+1-int((f13+1)/2)*2)*(1e-07/f13/w13/f13) \
+        nrs=(f13-int(f13/2)*2)*(1e-07*1e-07/(1e-07+1e-07*(f13-1))/w13/f13)+(f13+1-int((f13+1)/2)*2)*(1e-07*1e-07*1e-07/(1e-07*1e-07*(f13-2)+1e-07*(1e-07+1e-07))/w13/f13) \
+        sa=1/(0.0+1.0/(1.75e-07+(0.5*l13)+0*(2e-07+l13)))-(0.5*l13) \
+        sb=1/(0.0+1.0/(1.75e-07+(0.5*l13)+0*(2e-07+l13)))-(0.5*l13) sca=0 \
+        scb=0 scc=0
+    MM3 (ZN A1 net16 VSS) nch l=l12 w=w12 m=1 nf=f12 sd=200n \
+        ad=((f12-int(f12/2)*2)*(1.75e-07+((f12-1)*2e-07)/2+0)+(f12+1-int((f12+1)/2)*2)*((f12/2)*2e-07))*w12/f12 \
+        as=((f12-int(f12/2)*2)*(1.75e-07+((f12-1)*2e-07)/2+0)+(f12+1-int((f12+1)/2)*2)*(1.75e-07+1.75e-07+(f12/2-1)*2e-07+0+0))*w12/f12 \
+        pd=(f12-int(f12/2)*2)*((1.75e-07+((f12-1)*2e-07)/2+0)*2+(f12+1)*w12/f12)+(f12+1-int((f12+1)/2)*2)*(((f12/2)*2e-07)*2+f12*w12/f12) \
+        ps=(f12-int(f12/2)*2)*((1.75e-07+((f12-1)*2e-07)/2+0)*2+(f12+1)*w12/f12)+(f12+1-int((f12+1)/2)*2)*((1.75e-07+1.75e-07+(f12/2-1)*2e-07+0+0)*2+(f12+2)*w12/f12) \
+        nrd=(f12-int(f12/2)*2)*(1e-07*1e-07/(1e-07+1e-07*(f12-1))/w12/f12)+(f12+1-int((f12+1)/2)*2)*(1e-07/f12/w12/f12) \
+        nrs=(f12-int(f12/2)*2)*(1e-07*1e-07/(1e-07+1e-07*(f12-1))/w12/f12)+(f12+1-int((f12+1)/2)*2)*(1e-07*1e-07*1e-07/(1e-07*1e-07*(f12-2)+1e-07*(1e-07+1e-07))/w12/f12) \
+        sa=1/(0.0+1.0/(1.75e-07+(0.5*l12)+0*(2e-07+l12)))-(0.5*l12) \
+        sb=1/(0.0+1.0/(1.75e-07+(0.5*l12)+0*(2e-07+l12)))-(0.5*l12) sca=0 \
+        scb=0 scc=0
+ends CLKNAND2UHDV2
+// End of subcircuit definition.
+
+// Library name: VCO_65
+// Cell name: GRO_cell
+// View name: schematic
+subckt GRO_cell EN_VCO R Tune VDD VSS Vin\+ Vin\- Vo\+ Vo\-
+    I6 (Vin\+ VDD VSS net17) INUHDV3
+    I7 (Vin\- VDD VSS net16) INUHDV3
+    I3 (EN_VCO Tune VDD VSS net16 Vo\+) Tune
+    I2 (EN_VCO Tune VDD VSS net17 Vo\-) Tune
+    I19 (Vo\+ VDD VDD VSS Vo\-) CLKNAND2UHDV2
+    I18 (Vo\- R VDD VSS Vo\+) CLKNAND2UHDV2
+ends GRO_cell
+// End of subcircuit definition.
+
+// Library name: VCO_65
+// Cell name: GRO_cell_1
+// View name: schematic
+subckt GRO_cell_1 EN_VCO R Tune VDD VSS Vin\+ Vin\- Vo\+ Vo\-
+    I7 (Vin\- VDD VSS net021) INUHDV3
+    I6 (Vin\+ VDD VSS net020) INUHDV3
+    I3 (EN_VCO Tune VDD VSS net021 Vo\+) Tune
+    I2 (EN_VCO Tune VDD VSS net020 Vo\-) Tune
+    I16 (Vo\- VDD VDD VSS Vo\+) CLKNAND2UHDV2
+    I15 (Vo\+ R VDD VSS Vo\-) CLKNAND2UHDV2
+ends GRO_cell_1
+// End of subcircuit definition.
+
+// Library name: VCO_65
+// Cell name: vco
+// View name: schematic
+I0 (EN_VCO R Tune VDD VSS out3 out3n out1n out1) GRO_cell
+I5 (EN_VCO R Tune VDD VSS out1 out1n out3 out3n) GRO_cell_1
+V6 (EN_VCO 0) vsource dc=1.8 type=dc
+V4 (Tune 0) vsource dc=vc type=dc
+V2 (VSS 0) vsource dc=0 type=dc
+V0 (VDD 0) vsource dc=1.8 type=dc
+V1 (R 0) vsource type=pwl wave=[ 10n 0 10.1n 1.8 ]
+simulatorOptions options reltol=1e-3 vabstol=1e-6 iabstol=1e-12 temp=27 \
+    tnom=27 scalem=1.0 scale=1.0 gmin=1e-12 rforce=1 maxnotes=5 maxwarns=5 \
+    digits=5 cols=80 pivrel=1e-3 sensfile="../psf/sens.output" \
+    checklimitdest=psf 
+tran tran stop=50n errpreset=liberal write="spectre.ic" \
+    writefinal="spectre.fc" annotate=status maxiters=5 
+finalTimeOP info what=oppoint where=rawfile
+pss  (  out3  out3n  )  pss  fund=5.761G  harms=10
++    errpreset=liberal  tstab=100n  oscic=lin  annotate=status
+pnoise  (  out3  out3n  )  pnoise  sweeptype=relative
++       relharmnum=1  start=100  stop=100M  dec=20  noisetype=timeaverage
++       noiseout=[pm]  annotate=status
+modelParameter info what=models where=rawfile
+element info what=inst where=rawfile
+outputParameter info what=output where=rawfile
+designParamVals info what=parameters where=rawfile
+primitives info what=primitives where=rawfile
+subckts info what=subckts where=rawfile
+save V0:p out1 out1n 
+saveOptions options save=allpub
